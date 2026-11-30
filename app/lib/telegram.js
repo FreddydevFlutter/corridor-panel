@@ -22,8 +22,12 @@ const COMMANDES = [
 ];
 const FIN_AIDE = ['', 'Exemple : /client paul 1234 30 2 10', 'Mot de passe « - » : automatique. Go 0 : illimité.'];
 
-const AIDE = ['🤖 Commandes', ...COMMANDES.slice(0, 2), '/revendeur nom motdepasse comptes jours', ...COMMANDES.slice(2),
-  '/quota [revendeur] : ce qu\'il reste aux revendeurs', ...FIN_AIDE].join('\n');
+const AIDE = ['🤖 Commandes', ...COMMANDES.slice(0, 2), ...COMMANDES.slice(2),
+  '', '🏪 Revendeurs',
+  '/revendeur nom motdepasse comptes jours [appareils] [Go]',
+  '/limites revendeur comptes [appareils] [Go]',
+  '/quota [revendeur] : ce qu\'il leur reste',
+  ...FIN_AIDE, 'Revendeur : appareils ou Go 0 = illimité, « - » = inchangé (/limites).'].join('\n');
 
 // Un revendeur ne crée pas de revendeur et ne voit que son propre quota.
 const AIDE_REVENDEUR = ['🤖 Commandes', ...COMMANDES, '/quota : ce qu\'il vous reste', ...FIN_AIDE].join('\n');
@@ -49,11 +53,55 @@ function texteQuota(v) {
   ].join('\n');
 }
 
+// Les plafonds d'un revendeur, sur une ligne.
+function limitesTexte(v) {
+  return `📦 ${v.limiteComptes} compte(s) · 📱 ${v.limiteAppareils ? `${v.limiteAppareils} appareil(s)` : 'appareils illimités'} · 💾 ${v.quotaOctets ? formatOctets(v.quotaOctets) : 'data illimitée'}`;
+}
+
 // Une ligne par revendeur, pour l'administrateur.
 function resumeQuota(v) {
   const s = v.stats;
   const data = v.quotaOctets ? `data reste ${formatOctets(Math.max(0, v.quotaOctets - s.quotaEngage))}` : 'data illimitée';
   return `🏪 ${v.nom} (${ETATS[v.etat] || v.etat}) : ${s.comptes}/${v.limiteComptes} comptes · ${data} · ${v.expire ? resteLisible(v.expire) : 'sans fin'}`;
+}
+
+// Coupe un texte en messages d'au plus `max` caractères : avant un titre de
+// section (« ━━━ V2Ray ━━━ »…) si possible, sinon entre deux lignes.
+function decouper(texte, max = 3800) {
+  const blocs = [];
+  for (const l of String(texte).split('\n')) {
+    if (!blocs.length || /^━━━ /.test(l)) blocs.push([]);
+    blocs[blocs.length - 1].push(l);
+  }
+  const messages = [];
+  let cur = '';
+  const pousser = (m) => {
+    if (cur && cur.length + 1 + m.length > max) {
+      messages.push(cur);
+      cur = '';
+    }
+    cur = cur ? `${cur}\n${m}` : m;
+  };
+  for (const b of blocs) {
+    const s = b.join('\n');
+    if (s.length <= max) pousser(s);
+    else for (const l of b) pousser(l.slice(0, max));
+  }
+  if (cur) messages.push(cur);
+  return messages.length ? messages : [''];
+}
+
+const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+// Les liens V2Ray, la payload et les lignes HTTP Custom en <code> : un appui
+// dans Telegram les copie, sans avoir à sélectionner le texte.
+function enHtml(texte) {
+  return texte.split('\n').map((l) => {
+    if (/^(vless|vmess|trojan|ss):\/\//.test(l)) return `<code>${esc(l)}</code>`;
+    const m = l.match(/^(\S+ (?:Payload|HTTP Custom \((?:WS|SSL)\)) : )(.+)$/u);
+    if (m) return `${esc(m[1])}<code>${esc(m[2])}</code>`;
+    return esc(l);
+  }).join('\n');
 }
 
 function appel(jeton, methode, params) {
@@ -151,9 +199,19 @@ class Telegram {
     this.enMarche = false;
   }
 
-  repondre(jeton, chat, texte) {
-    return appel(jeton, 'sendMessage', { chat_id: chat, text: texte.slice(0, 4000), disable_web_page_preview: true })
-      .catch((e) => journal.alerte('telegram (envoi) :', e.message));
+  // Un message Telegram fait 4096 caractères au plus : une fiche avec ses
+  // liens V2Ray en fait souvent 4500 et plus. On l'envoie donc en plusieurs
+  // messages, coupés entre deux sections, sans jamais couper un lien.
+  async repondre(jeton, chat, texte) {
+    for (const morceau of decouper(texte)) {
+      try {
+        await appel(jeton, 'sendMessage', { chat_id: chat, text: enHtml(morceau), parse_mode: 'HTML', disable_web_page_preview: true });
+      } catch (e) {
+        // HTML refusé : le même texte, brut.
+        await appel(jeton, 'sendMessage', { chat_id: chat, text: morceau, disable_web_page_preview: true })
+          .catch((e2) => journal.alerte('telegram (envoi) :', e2.message || e.message));
+      }
+    }
   }
 
   // Code de liaison d'un revendeur (dans son panel, Mon compte).
@@ -232,12 +290,29 @@ class Telegram {
       }
       case '/revendeur': {
         if (revendeur) return '⛔ Réservé à l\'administrateur.';
-        if (a.length < 4) return 'Usage : /revendeur nom motdepasse comptes jours';
+        if (a.length < 4) return 'Usage : /revendeur nom motdepasse comptes jours [appareils] [Go]\nExemple : /revendeur awa 123456 50 30 100 200\n(appareils ou Go 0 : illimité)';
         const r = ag.creerRevendeur(acteur, {
           nom: a[0], motDePasse: mdp(a[1]), limiteComptes: Number(a[2]), jours: Number(a[3]), protocoles: ['ssh', 'v2ray', 'udp', 'zivpn'],
+          ...(a[4] !== undefined ? { limiteAppareils: Number(a[4]) } : {}),
+          ...(a[5] !== undefined ? { quotaGo: Number(a[5]) } : {}),
         });
         const g = ag.base.reglages;
-        return `✅ Revendeur créé\n🌐 Panel : https://${g.domaine || g.ip}:${g.ports.panel}\n👤 ${r.revendeur.nom}\n🔑 ${r.motDePasse}\n📦 ${r.revendeur.limiteComptes} compte(s), fin le ${dateFr(r.revendeur.expire)}`;
+        return `✅ Revendeur créé\n🌐 Panel : https://${g.domaine || g.ip}:${g.ports.panel}\n👤 ${r.revendeur.nom}\n🔑 ${r.motDePasse}\n${limitesTexte(r.revendeur)}\n⏳ Fin : ${r.revendeur.expire ? dateFr(r.revendeur.expire) : 'sans fin'}`;
+      }
+      case '/limites': {
+        // Changer le quota d'un revendeur qui existe : « - » garde la valeur.
+        if (revendeur) return '⛔ Réservé à l\'administrateur.';
+        if (a.length < 2) return 'Usage : /limites revendeur comptes [appareils] [Go]\nExemple : /limites awa 80 150 300\n« - » : inchangé ; appareils ou Go 0 : illimité';
+        const n = a[0].toLowerCase();
+        const r = ag.base.d.revendeurs.find((x) => x.nom.toLowerCase() === n);
+        if (!r) return `Revendeur introuvable : ${a[0]}`;
+        const garde = (x) => x === undefined || x === '-';
+        const p = { id: r.id };
+        if (!garde(a[1])) p.limiteComptes = Number(a[1]);
+        if (!garde(a[2])) p.limiteAppareils = Number(a[2]);
+        if (!garde(a[3])) p.quotaGo = Number(a[3]);
+        const v = ag.modifierRevendeur(acteur, p).revendeur;
+        return `✅ Limites de ${v.nom}\n${limitesTexte(v)}\n\n${texteQuota(v)}`;
       }
       case '/prolonger': {
         const r = ag.prolongerCompte(acteur, { nom: a[0], jours: Number(a[1]) });
@@ -277,4 +352,4 @@ class Telegram {
   }
 }
 
-module.exports = { Telegram, AIDE, AIDE_REVENDEUR, appel };
+module.exports = { Telegram, AIDE, AIDE_REVENDEUR, appel, decouper, enHtml };

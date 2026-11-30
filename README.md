@@ -53,7 +53,12 @@ liens V2Ray.
   `/revendeur`. `/quota` leur dit ce qui leur reste (comptes, appareils, data
   à répartir, data consommée, date de fin) ; l'administrateur y voit tous ses
   revendeurs, ou un seul avec `/quota nom`. Le panel du revendeur montre aussi
-  ce qui lui reste.
+  ce qui lui reste. L'administrateur donne son quota à un revendeur dès sa
+  création (`/revendeur nom motdepasse comptes jours appareils Go`) ou plus
+  tard (`/limites nom comptes appareils Go`, « - » pour ne pas changer, 0 pour
+  illimité). Une fiche trop longue pour un seul message Telegram part en
+  plusieurs, avec tous ses liens ; liens V2Ray, payload et lignes HTTP Custom
+  se copient d'un appui.
 - **Anti-robots** : une adresse qui rate trop de mots de passe SSH est
   bloquée sur le port SSH direct (jamais les clients qui passent par
   payload, SSL ou CDN).

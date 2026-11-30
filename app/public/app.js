@@ -1017,7 +1017,7 @@
         <div class="champ"><label>${en ? 'Bot token' : 'Jeton du robot'}</label><input class="entree mono" name="telegram.jeton" type="password" autocomplete="off" value="${esc(tg.jeton || '')}" placeholder="123456789:AAE…"></div>
         <div class="section-titre">${en ? 'Linked chats (only these are obeyed)' : 'Discussions liées (seules elles sont obéies)'}</div>
         ${(tg.discussions || []).length ? `<div class="services">${tg.discussions.map((x) => `<div class="service"><span><span class="point ok"></span>${esc(x.nom)} <span class="muet petit">${x.role === 'revendeur' ? (en ? 'reseller' : 'revendeur') : 'admin'} · ${fmtDate(x.depuis, false)}</span></span><button class="btn petit danger" type="button" data-action="telegram-delier" data-id="${x.id}">${t('Supprimer')}</button></div>`).join('')}</div>` : `<p class="petit muet">${en ? 'None yet.' : 'Aucune pour le moment.'}</p>`}
-        <div class="encart petit">/client nom motdepasse jours [appareils] [Go] · /test heures · /revendeur nom motdepasse comptes jours · /prolonger nom jours · /supprimer nom · /fiche nom · /liste · /quota [revendeur]</div>
+        <div class="encart petit">/client nom motdepasse jours [appareils] [Go] · /test heures · /prolonger nom jours · /supprimer nom · /fiche nom · /liste · /revendeur nom motdepasse comptes jours [appareils] [Go] · /limites revendeur comptes [appareils] [Go] · /quota [revendeur]</div>
       </div></div>`;
     } else if (S.onglet === 'maintenance') {
       corps = `<div class="carte"><div class="carte-tete"><h3>${t('Sauvegarde')}</h3></div><div class="carte-corps">
