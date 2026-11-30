@@ -1204,8 +1204,20 @@ class Agent {
     n.marque.contact = R.texteCourt(n.marque.contact, 120);
     n.marque.message = R.texteCourt(n.marque.message, 200);
     n.sitesBloques = [].concat(n.sitesBloques || []).map((s) => String(s).trim().toLowerCase()).filter((s) => /^[a-z0-9.-]+\.[a-z]{2,}$/.test(s));
-    n.telegram.jeton = String(n.telegram.jeton || '').trim();
-    if (n.telegram.jeton && !/^d{5,15}:[A-Za-z0-9_-]{30,60}$/.test(n.telegram.jeton)) throw new ErreurCorridor('Jeton Telegram invalide (celui que donne @BotFather, du type 123456789:AAE…).');
+    // Le jeton est cherché dans ce qui est collé : caractères invisibles du
+    // copier-coller, ou tout le message de @BotFather, sont tolérés.
+    const brutTg = String(n.telegram.jeton || '').replace(/[​-‏‪-‮⁠-⁯﻿]/g, '');
+    const trouveTg = /(?<!d)(d{5,15}:[A-Za-z0-9_-]{30,60})(?![A-Za-z0-9_-])/.exec(brutTg);
+    if (brutTg.trim() && !trouveTg) throw new ErreurCorridor('Jeton Telegram introuvable dans ce qui est collé : copiez la ligne du type 123456789:AAE… que donne @BotFather.');
+    n.telegram.jeton = trouveTg ? trouveTg[1] : '';
+    if (n.telegram.jeton && n.telegram.jeton !== g.telegram.jeton && !SIMULATION) {
+      try {
+        const moi = await require('./telegram').appel(n.telegram.jeton, 'getMe', {});
+        avertissements.push(`Robot Telegram @${moi.username} prêt : envoyez-lui « /lier ${this.telegram.code()} ».`);
+      } catch (e) {
+        throw new ErreurCorridor(`Telegram refuse ce jeton (${e.message}) : recopiez-le depuis @BotFather.`);
+      }
+    }
     n.telegram.discussions = Array.isArray(n.telegram.discussions) ? n.telegram.discussions : [];
     n.antiRobots.actif = !!n.antiRobots.actif;
     n.antiRobots.essais = R.entier(n.antiRobots.essais, 3, 100, 'Échecs avant blocage');
