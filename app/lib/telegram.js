@@ -98,7 +98,9 @@ class Telegram {
 
   async boucle() {
     // Le nom du robot, montré aux revendeurs dans leur panel.
+    this.etat = 'démarrage';
     appel(this.jetonEnCours, 'getMe', {}).then((moi) => {
+      this.etat = 'en marche';
       if (this.g.nom !== moi.username) {
         this.g.nom = moi.username;
         this.agent.base.marquer();
