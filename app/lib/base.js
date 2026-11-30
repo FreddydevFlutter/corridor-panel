@@ -80,6 +80,8 @@ function reglagesParDefaut() {
     alertes: { actif: true, palierMo: 500, quota80: true, finAvantHeures: 24 },
     expires: { supprimerApresJours: 0 }, // 0 : jamais
     redemarrage: { heure: '' }, // "04:30" : redémarrage du VPS chaque jour
+    // Robot Telegram de l'administrateur (jeton de BotFather, discussions liées).
+    telegram: { jeton: '', code: '', discussions: [] },
     langue: 'fr',
   };
 }

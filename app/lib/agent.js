@@ -33,6 +33,7 @@ const fiche = require('./fiche');
 const nova = require('./nova');
 const push = require('./push');
 const { Robots, adresseValide: ipValide } = require('./robots');
+const { Telegram } = require('./telegram');
 
 const TOUR = 20000;
 const MESURE = 5000;
@@ -73,6 +74,7 @@ class Agent {
     this.synchroPrevue = null;
     this.orphelins = [];
     this.robots = new Robots(this);
+    this.telegram = new Telegram(this);
   }
 
   lireSecret() {
@@ -106,6 +108,7 @@ class Agent {
     } catch (e) {
       journal.erreur('anti-robots :', e.message);
     }
+    this.telegram.appliquer();
     this.tour();
     this.mesurer();
     setInterval(() => this.tour(), TOUR);
@@ -1157,6 +1160,7 @@ class Agent {
       certificat: this.etatCertificat(),
       modulesInstalles: { zivpn: udp.installe('zivpn'), udpCustom: udp.installe('udpCustom') },
       travaux: this.travaux,
+      telegram: { etat: this.telegram.etat, code: this.telegram.code() },
       defaut: reglagesParDefaut(),
     };
   }
@@ -1200,6 +1204,9 @@ class Agent {
     n.marque.contact = R.texteCourt(n.marque.contact, 120);
     n.marque.message = R.texteCourt(n.marque.message, 200);
     n.sitesBloques = [].concat(n.sitesBloques || []).map((s) => String(s).trim().toLowerCase()).filter((s) => /^[a-z0-9.-]+\.[a-z]{2,}$/.test(s));
+    n.telegram.jeton = String(n.telegram.jeton || '').trim();
+    if (n.telegram.jeton && !/^d{5,15}:[A-Za-z0-9_-]{30,60}$/.test(n.telegram.jeton)) throw new ErreurCorridor('Jeton Telegram invalide (celui que donne @BotFather, du type 123456789:AAE…).');
+    n.telegram.discussions = Array.isArray(n.telegram.discussions) ? n.telegram.discussions : [];
     n.antiRobots.actif = !!n.antiRobots.actif;
     n.antiRobots.essais = R.entier(n.antiRobots.essais, 3, 100, 'Échecs avant blocage');
     n.antiRobots.minutes = R.entier(n.antiRobots.minutes, 1, 1440, 'Fenêtre des échecs (minutes)');
@@ -1233,6 +1240,7 @@ class Agent {
     this.base.noter(this.qui(acteur), 'reglages', 'Réglages du serveur modifiés');
     this.base.sauverMaintenant();
     const erreurs = this.toutAppliquer();
+    this.telegram.appliquer();
     if (portPanelChange && !SIMULATION) {
       setTimeout(() => executer('systemctl', ['restart', 'corridor-panel']), 1500);
       avertissements.push(`Le panel passe sur le port ${n.ports.panel} : rouvrez-le à cette adresse.`);
@@ -1591,6 +1599,16 @@ const ACTIONS = {
   'comptes.fiche': { role: 'tous', f(a, p) { return this.ficheCompte(a, p); } },
   'comptes.nouveauLien': { role: 'tous', f(a, p) { return this.remplacerLien(a, p); } },
   'comptes.alerteTest': { role: 'tous', f(a, p) { return this.alerteTest(a, p); } },
+  'telegram.delier': {
+    role: 'admin',
+    f(a, p) {
+      const g = this.base.reglages.telegram;
+      g.discussions = (g.discussions || []).filter((d) => d.id !== Number(p.id));
+      this.base.noter(this.qui(a), 'telegram', 'Discussion Telegram retirée');
+      this.base.sauverMaintenant();
+      return { discussions: g.discussions };
+    },
+  },
   'robots.liste': { role: 'admin', f() { return { bannis: this.robots.liste() }; } },
   'robots.debloquer': {
     role: 'admin',

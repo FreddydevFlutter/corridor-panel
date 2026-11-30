@@ -846,7 +846,7 @@
   }
 
   // --- Serveur (réglages) ---------------------------------------------------
-  const ONGLETS = [['general', 'Général'], ['ports', 'Ports et réponse'], ['modules', 'Modules'], ['banniere', 'Bannière SSH'], ['alertes', 'Alertes'], ['securite', 'Sécurité'], ['maintenance', 'Maintenance']];
+  const ONGLETS = [['general', 'Général'], ['ports', 'Ports et réponse'], ['modules', 'Modules'], ['banniere', 'Bannière SSH'], ['alertes', 'Alertes'], ['telegram', 'Telegram'], ['securite', 'Sécurité'], ['maintenance', 'Maintenance']];
 
   function interrupteur(nom, titre, sous, coche, extra = '') {
     return `<div class="interrupteur"><div><b>${titre}</b><span>${sous}</span>${extra}</div><label class="bascule"><input type="checkbox" name="${nom}" ${coche ? 'checked' : ''}><i></i></label></div>`;
@@ -998,6 +998,22 @@
           <div class="champ"><label>${langue === 'en' ? 'Warn before the end (hours)' : 'Prévenir avant la fin (heures)'}</label><input class="entree" name="alertes.finAvantHeures" type="number" min="1" max="240" value="${a.finAvantHeures || 24}"></div>
         </div>
         ${interrupteur('alertes.quota80', langue === 'en' ? 'Alert at 80% of the data' : 'Alerte à 80 % de la data', langue === 'en' ? 'And always at 100% and when the account expires.' : 'Et toujours à 100 % et quand le compte expire.', a.quota80)}
+      </div></div>`;
+    } else if (S.onglet === 'telegram') {
+      const tg = g.telegram || {};
+      const etat = (d.telegram && d.telegram.etat) || '';
+      const en = langue === 'en';
+      corps = `<div class="carte"><div class="carte-tete"><h3>🤖 ${en ? 'Telegram bot' : 'Robot Telegram'}</h3><span class="badge ${etat === 'en marche' ? 'b-actif' : 'b-neutre'}">${esc(etat)}</span></div><div class="carte-corps">
+        <p class="petit muet">${en ? 'Create customers, trials and resellers from Telegram, without opening the panel.' : 'Créez clients, tests et revendeurs depuis Telegram, sans ouvrir le panel.'}</p>
+        <ol class="petit">
+          <li>${en ? 'In Telegram, open @BotFather, send /newbot and follow the steps: it gives a token.' : 'Dans Telegram, ouvrez @BotFather, envoyez /newbot et suivez les étapes : il donne un jeton.'}</li>
+          <li>${en ? 'Paste the token below and save.' : 'Collez le jeton ci-dessous et enregistrez.'}</li>
+          <li>${en ? 'Send to your bot:' : 'Envoyez à votre robot :'} <code class="mono">/lier ${esc((d.telegram && d.telegram.code) || '')}</code></li>
+        </ol>
+        <div class="champ"><label>${en ? 'Bot token' : 'Jeton du robot'}</label><input class="entree mono" name="telegram.jeton" type="password" autocomplete="off" value="${esc(tg.jeton || '')}" placeholder="123456789:AAE…"></div>
+        <div class="section-titre">${en ? 'Linked chats (only these are obeyed)' : 'Discussions liées (seules elles sont obéies)'}</div>
+        ${(tg.discussions || []).length ? `<div class="services">${tg.discussions.map((x) => `<div class="service"><span><span class="point ok"></span>${esc(x.nom)} <span class="muet petit">${fmtDate(x.depuis, false)}</span></span><button class="btn petit danger" type="button" data-action="telegram-delier" data-id="${x.id}">${t('Supprimer')}</button></div>`).join('')}</div>` : `<p class="petit muet">${en ? 'None yet.' : 'Aucune pour le moment.'}</p>`}
+        <div class="encart petit">/client nom motdepasse jours [appareils] [Go] · /test heures · /revendeur nom motdepasse comptes jours · /prolonger nom jours · /supprimer nom · /fiche nom · /liste</div>
       </div></div>`;
     } else if (S.onglet === 'maintenance') {
       corps = `<div class="carte"><div class="carte-tete"><h3>${t('Sauvegarde')}</h3></div><div class="carte-corps">
@@ -1247,6 +1263,10 @@
       if (r) { S.reglages.travaux[`module_${el.dataset.module}`] = r.travail; dessinerServeur(); }
     },
     'nova-vps'() { choisirNova({ surLeVps: true }); },
+    async 'telegram-delier'(el) {
+      if (!(await confirmer(langue === 'en' ? 'Remove this chat? It will no longer control the bot.' : 'Retirer cette discussion ? Elle ne commandera plus le robot.'))) return;
+      if (await essayer(() => api('telegram.delier', { id: Number(el.dataset.id) }), el)) pageServeur();
+    },
     async 'robot-debloquer'(el) {
       const r = await essayer(() => api('robots.debloquer', { ip: el.dataset.ip }), el);
       if (r) { toast(`${el.dataset.ip} ${langue === 'en' ? 'unblocked' : 'débloquée'}`); dessinerRobots(r); }

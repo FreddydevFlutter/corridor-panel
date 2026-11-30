@@ -1,0 +1,194 @@
+'use strict';
+// CORRIDOR : robot Telegram de l'administrateur.
+//
+// Créer des clients, des tests et des revendeurs, prolonger, supprimer, voir
+// une fiche, sans ouvrir le panel. Le jeton du robot (BotFather) se met dans
+// le panel (Serveur > Telegram). Seules les discussions liées obéissent :
+// on envoie au robot « /lier <code> », avec le code à 6 chiffres affiché dans
+// le panel (il change après chaque liaison). L'agent interroge Telegram
+// (getUpdates) : aucun port à ouvrir sur le VPS.
+
+const https = require('https');
+const crypto = require('crypto');
+const { journal, dateFr, resteLisible, formatOctets, SIMULATION } = require('./commun');
+
+const AIDE = [
+  '🤖 Commandes',
+  '/client nom motdepasse jours [appareils] [Go]',
+  '/test heures',
+  '/revendeur nom motdepasse comptes jours',
+  '/prolonger nom jours',
+  '/supprimer nom',
+  '/fiche nom',
+  '/liste',
+  '',
+  'Exemple : /client paul 1234 30 2 10',
+  'Mot de passe « - » : automatique. Go 0 : illimité.',
+].join('\n');
+
+function appel(jeton, methode, params) {
+  return new Promise((ok, ko) => {
+    const corps = JSON.stringify(params || {});
+    const req = https.request({
+      hostname: 'api.telegram.org',
+      path: `/bot${jeton}/${methode}`,
+      method: 'POST',
+      timeout: 70000,
+      headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(corps) },
+    }, (res) => {
+      let t = '';
+      res.setEncoding('utf8');
+      res.on('data', (d) => { t += d; });
+      res.on('end', () => {
+        try {
+          const j = JSON.parse(t);
+          if (j.ok) ok(j.result);
+          else ko(new Error(j.description || `Telegram ${res.statusCode}`));
+        } catch {
+          ko(new Error(`Telegram ${res.statusCode}`));
+        }
+      });
+    });
+    req.on('timeout', () => req.destroy(new Error('délai dépassé')));
+    req.on('error', ko);
+    req.end(corps);
+  });
+}
+
+class Telegram {
+  constructor(agent) {
+    this.agent = agent;
+    this.decalage = 0;
+    this.enMarche = false;
+    this.jetonEnCours = '';
+    this.etat = 'arrêté';
+  }
+
+  get g() {
+    return this.agent.base.reglages.telegram;
+  }
+
+  // Code à donner au robot pour lier une discussion (renouvelé après usage).
+  code() {
+    if (!this.g.code) {
+      this.g.code = String(crypto.randomInt(100000, 999999));
+      this.agent.base.marquer();
+    }
+    return this.g.code;
+  }
+
+  // (Re)démarre la boucle si le jeton a changé.
+  appliquer() {
+    const jeton = this.g.jeton;
+    if (jeton === this.jetonEnCours && this.enMarche) return;
+    this.jetonEnCours = jeton;
+    this.decalage = 0;
+    if (!jeton || SIMULATION) {
+      this.etat = jeton ? 'simulation' : 'pas de jeton';
+      return;
+    }
+    if (!this.enMarche) {
+      this.enMarche = true;
+      this.boucle();
+    }
+  }
+
+  async boucle() {
+    while (this.jetonEnCours) {
+      const jeton = this.jetonEnCours;
+      try {
+        const maj = await appel(jeton, 'getUpdates', { offset: this.decalage, timeout: 50, allowed_updates: ['message'] });
+        this.etat = 'en marche';
+        for (const u of maj) {
+          this.decalage = u.update_id + 1;
+          if (u.message && u.message.text) await this.message(jeton, u.message);
+        }
+      } catch (e) {
+        this.etat = `erreur : ${e.message}`;
+        journal.alerte('telegram :', e.message);
+        await new Promise((r) => setTimeout(r, 15000));
+      }
+    }
+    this.enMarche = false;
+  }
+
+  repondre(jeton, chat, texte) {
+    return appel(jeton, 'sendMessage', { chat_id: chat, text: texte.slice(0, 4000), disable_web_page_preview: true })
+      .catch((e) => journal.alerte('telegram (envoi) :', e.message));
+  }
+
+  async message(jeton, m) {
+    const chat = m.chat.id;
+    const qui = m.from && (m.from.username ? `@${m.from.username}` : m.from.first_name) || String(chat);
+    const [cmd, ...a] = m.text.trim().split(/\s+/);
+    const commande = cmd.toLowerCase().replace(/@.*$/, '');
+    const lie = (this.g.discussions || []).some((d) => d.id === chat);
+    if (!lie) {
+      if (commande === '/lier' && a[0] && a[0] === this.code()) {
+        this.g.discussions = [...(this.g.discussions || []), { id: chat, nom: qui, depuis: Date.now() }];
+        this.g.code = ''; // un nouveau code pour la prochaine liaison
+        this.agent.base.noter('systeme', 'telegram', `Robot Telegram lié à ${qui}`);
+        this.agent.base.sauverMaintenant();
+        return this.repondre(jeton, chat, `✅ Discussion liée à ${this.agent.base.reglages.marque.nom}.\n\n${AIDE}`);
+      }
+      return this.repondre(jeton, chat, 'Ce robot n\'obéit qu\'à son administrateur. Envoyez « /lier CODE » avec le code affiché dans le panel (Serveur > Telegram).');
+    }
+    const acteur = { role: 'admin', id: 0, nom: `telegram ${qui}` };
+    try {
+      const texte = await this.executer(acteur, commande, a);
+      return this.repondre(jeton, chat, texte);
+    } catch (e) {
+      return this.repondre(jeton, chat, `❌ ${e.message}`);
+    }
+  }
+
+  async executer(acteur, commande, a) {
+    const ag = this.agent;
+    const mdp = (x) => (x && x !== '-' ? x : undefined);
+    switch (commande) {
+      case '/start':
+      case '/aide':
+      case '/help':
+        return AIDE;
+      case '/client': {
+        if (a.length < 3) return 'Usage : /client nom motdepasse jours [appareils] [Go]';
+        const r = ag.creerCompte(acteur, {
+          nom: a[0], motDePasse: mdp(a[1]), jours: Number(a[2]), appareils: Number(a[3] || 1), quotaGo: Number(a[4] || 0),
+          protocoles: ['ssh', 'v2ray', 'udp', 'zivpn'],
+        });
+        return r.fiche.texte;
+      }
+      case '/test': {
+        const r = ag.creerCompte(acteur, { heures: Number(a[0] || 2), protocoles: ['ssh', 'v2ray', 'udp', 'zivpn'] }, true);
+        return r.fiche.texte;
+      }
+      case '/revendeur': {
+        if (a.length < 4) return 'Usage : /revendeur nom motdepasse comptes jours';
+        const r = ag.creerRevendeur(acteur, {
+          nom: a[0], motDePasse: mdp(a[1]), limiteComptes: Number(a[2]), jours: Number(a[3]), protocoles: ['ssh', 'v2ray', 'udp', 'zivpn'],
+        });
+        const g = ag.base.reglages;
+        return `✅ Revendeur créé\n🌐 Panel : https://${g.domaine || g.ip}:${g.ports.panel}\n👤 ${r.revendeur.nom}\n🔑 ${r.motDePasse}\n📦 ${r.revendeur.limiteComptes} compte(s), fin le ${dateFr(r.revendeur.expire)}`;
+      }
+      case '/prolonger': {
+        const r = ag.prolongerCompte(acteur, { nom: a[0], jours: Number(a[1]) });
+        return `✅ ${r.compte.nom} : fin le ${dateFr(r.compte.expire)} (${resteLisible(r.compte.expire)})`;
+      }
+      case '/supprimer': {
+        const r = ag.supprimerComptes(acteur, { noms: [a[0]] });
+        return `🗑️ Supprimé : ${r.supprimes.join(', ')}`;
+      }
+      case '/fiche':
+        return ag.ficheCompte(acteur, { nom: a[0] }).fiche.texte;
+      case '/liste': {
+        const { comptes } = ag.listeComptes(acteur);
+        const lignes = comptes.slice(0, 40).map((c) => `${c.enLigne ? '🟢' : '⚪'} ${c.nom} · ${c.libelleEtat} · ${resteLisible(c.expire)} · ${formatOctets(c.utilise)}`);
+        return `${comptes.length} compte(s), ${comptes.filter((c) => c.enLigne).length} en ligne\n\n${lignes.join('\n')}${comptes.length > 40 ? '\n…' : ''}`;
+      }
+      default:
+        return `Commande inconnue.\n\n${AIDE}`;
+    }
+  }
+}
+
+module.exports = { Telegram, AIDE };

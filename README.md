@@ -44,6 +44,10 @@ liens V2Ray.
   liens V2Ray qui passent par lui ; la payload se règle dans le panel.
 - **Import de NOVA XTUNNEL** : les comptes de `/etc/novaxtunnel/users.db`,
   avec leur data consommée, en cochant ceux à reprendre.
+- **Robot Telegram** de l'administrateur : `/client`, `/test`, `/revendeur`,
+  `/prolonger`, `/supprimer`, `/fiche`, `/liste`, sans ouvrir le panel. Jeton
+  de @BotFather dans **Serveur > Telegram** ; seules les discussions liées par
+  un code à 6 chiffres sont obéies ; aucun port à ouvrir.
 - **Anti-robots** : une adresse qui rate trop de mots de passe SSH est
   bloquée sur le port SSH direct (jamais les clients qui passent par
   payload, SSL ou CDN).
