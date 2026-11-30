@@ -167,3 +167,12 @@ et ils peuvent couper ces passages du jour au lendemain. ZiVPN et UDP Custom
 sont des programmes fermés : CORRIDOR vérifie que ce sont bien les fichiers
 attendus et leur interdit les services du VPS, mais ne peut pas dire ce
 qu'ils font d'autre.
+
+## Licence
+
+[MIT](LICENSE) : libre d'utiliser, de modifier et de redistribuer CORRIDOR,
+y compris dans un produit commercial, en gardant la mention du droit
+d'auteur et de la licence. Le logiciel est fourni tel quel, sans garantie.
+
+Xray, Node.js, badvpn, ZiVPN et UDP Custom, téléchargés par l'installateur,
+gardent leurs propres licences.
