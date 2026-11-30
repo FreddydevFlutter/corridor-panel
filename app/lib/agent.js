@@ -1,0 +1,1629 @@
+'use strict';
+// CORRIDOR : l'agent (root). Le seul à écrire la base et à toucher au système.
+//
+// - Deux sockets Unix, jamais de port réseau :
+//     /run/corridor/agent.sock (root seulement) : menu et commandes ;
+//     /run/corridor/panel.sock (groupe corridor-web) : le panel web, qui
+//       n'a aucun droit sur le VPS. Chaque demande du panel porte un jeton
+//       de session signé par l'agent : un panel compromis ne peut ni se faire
+//       passer pour l'administrateur, ni lancer une commande hors de la liste.
+// - Toutes les 20 s : connexions, data consommée (SSH et V2Ray), fin des
+//   comptes (à la minute), limite d'appareils, tests finis, bannières.
+// - Toutes les 5 s : mesures du VPS pour le tableau de bord.
+
+const fs = require('fs');
+const net = require('net');
+const path = require('path');
+const crypto = require('crypto');
+const dns = require('dns').promises;
+const {
+  VERSION, SIMULATION, CHEMINS, PORTS_INTERNES, journal, executer, executerAsync, assurerDossier,
+  ecrireAtomique, ecrireSiChange, lireTexte, motDePasseAleatoire, empreinte, verifierEmpreinte,
+  ErreurCorridor, GO, JOUR, HEURE, formatOctets, dateFr,
+} = require('./commun');
+const { Base, reglagesParDefaut, completer, nouveauLien } = require('./base');
+const R = require('./regles');
+const systeme = require('./systeme');
+const xray = require('./xray');
+const haproxy = require('./haproxy');
+const ssh = require('./ssh');
+const reseau = require('./reseau');
+const udp = require('./udp');
+const fiche = require('./fiche');
+const nova = require('./nova');
+const push = require('./push');
+const { Robots, adresseValide: ipValide } = require('./robots');
+
+const TOUR = 20000;
+const MESURE = 5000;
+const DUREE_SESSION = 12 * HEURE;
+const SERVICES = {
+  'corridor-agent': 'Agent',
+  'corridor-panel': 'Panel web',
+  'corridor-proxy': 'Proxy des payloads',
+  haproxy: 'HAProxy (ports publics)',
+  ssh: 'SSH',
+  'corridor-xray': 'V2Ray (Xray)',
+  'corridor-udpgw': 'UDPGW (appels)',
+  'corridor-udp-custom': 'UDP Custom',
+  'corridor-zivpn': 'ZiVPN',
+};
+const SERVICE_MODULE = {
+  v2ray: 'corridor-xray', udpgw: 'corridor-udpgw', udpCustom: 'corridor-udp-custom', zivpn: 'corridor-zivpn',
+};
+
+function b64(x) {
+  return Buffer.from(x).toString('base64url');
+}
+
+class Agent {
+  constructor() {
+    assurerDossier(CHEMINS.donnees, 0o711);
+    assurerDossier(CHEMINS.conf, 0o755);
+    this.base = new Base();
+    this.secret = this.lireSecret();
+    this.uids = new Map(); // nom -> uid Linux
+    this.ombre = new Map(); // nom -> { verrouille, expireJour }
+    this.sessions = new Map(); // nom -> [{ pid, debut, io }]
+    this.ioAvant = new Map(); // pid -> octets lus + écrits au tour d'avant
+    this.debut = Date.now();
+    this.mesures = [];
+    this.essais = new Map(); // anti force brute : clé -> [horodatages]
+    this.travaux = {}; // certificat, modules : { etat, message, fin }
+    this.synchroPrevue = null;
+    this.orphelins = [];
+    this.robots = new Robots(this);
+  }
+
+  lireSecret() {
+    let s = lireTexte(CHEMINS.secretAgent).trim();
+    if (s.length < 32) {
+      s = crypto.randomBytes(32).toString('hex');
+      ecrireAtomique(CHEMINS.secretAgent, `${s}\n`, 0o600);
+    }
+    return s;
+  }
+
+  // --- Démarrage ----------------------------------------------------------
+
+  demarrer() {
+    if (!this.base.d.admins.length) {
+      const mdp = process.env.CORRIDOR_ADMIN_MDP || motDePasseAleatoire(12);
+      const nom = process.env.CORRIDOR_ADMIN_NOM || 'admin';
+      this.base.d.admins.push({ id: this.base.nouvelId(), nom, hash: empreinte(mdp), ver: 1, cree: Date.now() });
+      this.base.sauverMaintenant();
+      ecrireAtomique(path.join(CHEMINS.conf, 'premier-admin.txt'), `${nom}\n${mdp}\n`, 0o600);
+      journal.info(`Premier administrateur créé : ${nom} (mot de passe dans ${CHEMINS.conf}/premier-admin.txt)`);
+    }
+    if (!this.base.reglages.ip) {
+      this.base.reglages.ip = systeme.ipLocale();
+      this.base.marquer();
+    }
+    this.toutAppliquer();
+    this.reconcilier();
+    try {
+      this.robots.demarrer();
+    } catch (e) {
+      journal.erreur('anti-robots :', e.message);
+    }
+    this.tour();
+    this.mesurer();
+    setInterval(() => this.tour(), TOUR);
+    setInterval(() => this.mesurer(), MESURE);
+    setInterval(() => this.sauvegardeDuJour(), HEURE);
+    this.sauvegardeDuJour();
+    this.ecouter();
+    const fin = () => {
+      this.base.sauverMaintenant();
+      process.exit(0);
+    };
+    process.on('SIGTERM', fin);
+    process.on('SIGINT', fin);
+    journal.info(`corridor-agent ${VERSION} démarré${SIMULATION ? ' (simulation)' : ''}.`);
+  }
+
+  // Écrit toute la configuration du VPS depuis les réglages (au démarrage et
+  // après un changement des réglages). Une erreur n'arrête pas les autres.
+  toutAppliquer() {
+    const g = this.base.reglages;
+    const etapes = [
+      ['proxy', () => this.ecrireConfProxy()],
+      ['bannière', () => ssh.ecrireBanniereStatique(g)],
+      ['sshd (global)', () => ssh.appliquerGlobal()],
+      ['PAM', () => ssh.appliquerPam()],
+      ['HAProxy', () => haproxy.appliquer(g)],
+      ['pare-feu', () => reseau.appliquer(g)],
+      ['anti-robots', () => this.robots && this.robots.appliquer()],
+      ['UDP Custom', () => g.modules.udpCustom && udp.ecrireConfigUdpCustom()],
+      // Configurations de Xray et ZiVPN écrites avant de démarrer leurs services.
+      ['comptes', () => this.synchroniser(true)],
+      ['services', () => this.appliquerModules()],
+      ['redémarrage', () => this.ecrireRedemarrage()],
+    ];
+    const erreurs = [];
+    for (const [nom, f] of etapes) {
+      try {
+        f();
+      } catch (e) {
+        erreurs.push(`${nom} : ${e.message}`);
+        journal.erreur(nom, e.message);
+      }
+    }
+    return erreurs;
+  }
+
+  ecrireConfProxy() {
+    const g = this.base.reglages;
+    const v2ray = {};
+    if (g.modules.v2ray) {
+      v2ray[g.v2ray.vless] = PORTS_INTERNES.vless;
+      v2ray[g.v2ray.vmess] = PORTS_INTERNES.vmess;
+      v2ray[g.v2ray.trojan] = PORTS_INTERNES.trojan;
+    }
+    ecrireSiChange(path.join(CHEMINS.conf, 'proxy.json'), `${JSON.stringify({ ssh: g.ports.ssh, reponse: g.reponse, v2ray }, null, 1)}\n`, 0o644);
+    ecrireSiChange(path.join(CHEMINS.conf, 'panel.json'), `${JSON.stringify({ port: g.ports.panel, marque: g.marque.nom }, null, 1)}\n`, 0o644);
+  }
+
+  appliquerModules() {
+    if (SIMULATION) return;
+    const m = this.base.reglages.modules;
+    for (const [module, service] of Object.entries(SERVICE_MODULE)) {
+      const installe = module === 'zivpn' || module === 'udpCustom' ? udp.installe(module) : true;
+      const voulu = m[module] && installe;
+      const actif = systeme.etatServices([service])[service] === 'active';
+      const active = executer('systemctl', ['is-enabled', service], { silencieux: true }).sortie.trim() === 'enabled';
+      // Démarré et activé au démarrage du VPS, ou ni l'un ni l'autre.
+      if (voulu && (!actif || !active)) executer('systemctl', ['enable', '--now', service], { silencieux: true });
+      if (!voulu && (actif || active)) executer('systemctl', ['disable', '--now', service], { silencieux: true });
+    }
+  }
+
+  ecrireRedemarrage() {
+    const f = SIMULATION ? path.join(CHEMINS.conf, 'cron-redemarrage') : '/etc/cron.d/corridor-redemarrage';
+    const h = this.base.reglages.redemarrage.heure;
+    const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(h || '');
+    if (!m) {
+      try { fs.unlinkSync(f); } catch { /* rien */ }
+      return;
+    }
+    ecrireSiChange(f, `# CORRIDOR : redémarrage du VPS chaque jour (réglages du panel)\n${Number(m[2])} ${Number(m[1])} * * * root /sbin/shutdown -r now\n`, 0o644);
+  }
+
+  // Comptes de la base <-> comptes Linux : crée ceux qui manquent, verrouille
+  // les comptes du groupe qui ne sont plus dans la base.
+  reconcilier(motsDePasseAussi = false) {
+    let sys = systeme.utilisateursCorridor();
+    for (const c of this.base.d.comptes) {
+      if (sys.has(c.nom)) continue;
+      if (systeme.existeSurLeSysteme(c.nom)) {
+        journal.alerte(`« ${c.nom} » existe sur le VPS hors du groupe corridor : laissé tel quel.`);
+        continue;
+      }
+      try {
+        systeme.creerUtilisateur(c.nom, c.motDePasse, c.expire);
+      } catch (e) {
+        journal.erreur(e.message);
+      }
+    }
+    sys = systeme.utilisateursCorridor();
+    this.uids = sys;
+    if (motsDePasseAussi) {
+      try {
+        systeme.changerMotsDePasse(this.base.d.comptes.filter((c) => sys.has(c.nom)));
+      } catch (e) {
+        journal.erreur(e.message);
+      }
+    }
+    this.ombre = systeme.ombre([...sys.keys()]);
+    if (motsDePasseAussi) for (const o of this.ombre.values()) o.verrouille = false;
+    this.orphelins = [...sys.keys()].filter((n) => !this.base.compte(n));
+    for (const nom of this.orphelins) {
+      const o = this.ombre.get(nom);
+      if (!o || !o.verrouille) {
+        systeme.appliquerVerrou(nom, true, null);
+        systeme.tuerProcessusDe(sys.get(nom));
+        journal.alerte(`Compte Linux « ${nom} » absent de la base : verrouillé.`);
+      }
+    }
+    this.appliquerEtats();
+  }
+
+  // --- Le tour de l'agent ---------------------------------------------------
+
+  tour() {
+    const maintenant = Date.now();
+    try {
+      const uidVersNom = new Map([...this.uids].map(([n, u]) => [u, n]));
+      this.sessions = systeme.connexions(uidVersNom);
+      this.compterData();
+      this.alerter(maintenant); // avant nettoyer : un test fini reçoit son alerte
+      this.nettoyer(maintenant);
+      this.robots.nettoyer(maintenant);
+      this.appliquerEtats(maintenant);
+      this.synchroniser();
+    } catch (e) {
+      journal.erreur('tour :', e.stack || e.message);
+    }
+  }
+
+  // Data consommée depuis le tour d'avant. SSH : octets lus et écrits par
+  // chaque connexion, divisés par deux (sshd lit chez le client et écrit vers
+  // Internet, puis l'inverse) ; V2Ray : compteurs de Xray.
+  compterData() {
+    const ajout = new Map();
+    const vus = new Set();
+    for (const [nom, liste] of this.sessions) {
+      for (const s of liste) {
+        vus.add(s.pid);
+        const avant = this.ioAvant.get(s.pid);
+        let delta = 0;
+        if (avant === undefined) delta = s.debut >= this.debut ? s.io : 0; // ouverte avant l'agent : base
+        else if (s.io >= avant) delta = s.io - avant;
+        this.ioAvant.set(s.pid, s.io);
+        if (delta > 0) ajout.set(nom, (ajout.get(nom) || 0) + delta / 2);
+      }
+    }
+    for (const pid of this.ioAvant.keys()) if (!vus.has(pid)) this.ioAvant.delete(pid);
+    if (this.base.reglages.modules.v2ray) {
+      for (const [nom, o] of xray.consommation()) ajout.set(nom, (ajout.get(nom) || 0) + o);
+    }
+    let change = false;
+    for (const [nom, o] of ajout) {
+      const c = this.base.compte(nom);
+      if (!c || o <= 0) continue;
+      c.utilise = Math.round(c.utilise + o);
+      change = true;
+    }
+    if (change) this.base.marquer();
+  }
+
+  // Tests finis et comptes expirés depuis trop longtemps : supprimés.
+  nettoyer(maintenant) {
+    const g = this.base.reglages;
+    const apres = (g.expires.supprimerApresJours || 0) * JOUR;
+    for (const c of [...this.base.d.comptes]) {
+      if (!c.expire || c.expire > maintenant) continue;
+      const finTest = c.test && g.tests.supprimerALaFin;
+      const tropVieux = apres > 0 && c.expire + apres <= maintenant;
+      if (finTest || tropVieux) {
+        this.supprimerCompte(c, 'systeme');
+        this.base.noter('systeme', 'compte_supprime_auto', `« ${c.nom} » supprimé (${finTest ? 'test fini' : 'expiré depuis longtemps'})`, c.revendeur);
+      }
+    }
+  }
+
+  // Verrous Linux (à la minute près) et limite d'appareils.
+  appliquerEtats(maintenant = Date.now()) {
+    for (const c of this.base.d.comptes) {
+      const etat = R.etatCompte(c, this.base, maintenant);
+      const verrou = etat !== 'actif';
+      const jour = verrou ? 1 : systeme.jourSecurite(c.expire);
+      const o = this.ombre.get(c.nom);
+      if (this.uids.has(c.nom) && (!o || o.verrouille !== verrou || o.expireJour !== jour)) {
+        systeme.appliquerVerrou(c.nom, verrou, c.expire);
+        this.ombre.set(c.nom, { verrouille: verrou, expireJour: jour });
+        if (o && o.verrouille !== verrou) {
+          this.base.noter('systeme', verrou ? 'compte_coupe' : 'compte_retabli', `« ${c.nom} » ${verrou ? `coupé (${R.LIBELLES_ETAT[etat]})` : 'rétabli'}`, c.revendeur);
+        }
+      }
+      const liste = this.sessions.get(c.nom) || [];
+      if (verrou && liste.length) {
+        for (const s of liste) systeme.tuer(s.pid);
+        this.sessions.delete(c.nom);
+      } else if (liste.length > c.appareils) {
+        // Les plus anciennes partent : une connexion morte (téléphone qui a
+        // changé de réseau) ne coupe pas la reconnexion.
+        const tri = [...liste].sort((a, b) => a.debut - b.debut);
+        const trop = tri.slice(0, liste.length - c.appareils);
+        for (const s of trop) systeme.tuer(s.pid);
+        this.sessions.set(c.nom, tri.slice(trop.length));
+      }
+    }
+  }
+
+  // Xray, ZiVPN, bannières et bloc sshd suivent les comptes. Après une
+  // action du panel, c'est fait dans la seconde (planifierSynchro).
+  synchroniser(force = false) {
+    const g = this.base.reglages;
+    const maintenant = Date.now();
+    const actifs = this.base.d.comptes.filter((c) => R.etatCompte(c, this.base, maintenant) === 'actif');
+    try {
+      const r = xray.synchroniser(actifs.filter((c) => c.protocoles.includes('v2ray')), g, g.modules.v2ray);
+      if (r === 'relance') journal.info('Xray relancé (nouvelle configuration).');
+    } catch (e) {
+      journal.erreur('Xray :', e.message);
+    }
+    try {
+      udp.synchroniserZivpn(actifs.filter((c) => c.protocoles.includes('zivpn')), g.modules.zivpn && udp.installe('zivpn'));
+    } catch (e) {
+      journal.erreur('ZiVPN :', e.message);
+    }
+    try {
+      ssh.ecrireBannieres(g, this.base.d.comptes.map((c) => this.vue(c, maintenant)));
+      ssh.appliquer(g, this.base.d.comptes.map((c) => c.nom).sort());
+    } catch (e) {
+      journal.erreur('sshd :', e.message);
+      if (force) throw e;
+    }
+  }
+
+  planifierSynchro() {
+    if (this.synchroPrevue) return;
+    this.synchroPrevue = setTimeout(() => {
+      this.synchroPrevue = null;
+      this.appliquerEtats();
+      this.synchroniser();
+    }, 400);
+  }
+
+  mesurer() {
+    try {
+      const m = systeme.mesurer();
+      this.mesures.push(m);
+      if (this.mesures.length > 180) this.mesures.shift();
+    } catch (e) {
+      journal.erreur('mesure :', e.message);
+    }
+  }
+
+  // Une copie de la base par jour, les 14 dernières gardées.
+  sauvegardeDuJour() {
+    try {
+      assurerDossier(CHEMINS.sauvegardes, 0o700);
+      const nom = `base-${new Date().toISOString().slice(0, 10)}.json`;
+      const f = path.join(CHEMINS.sauvegardes, nom);
+      if (!fs.existsSync(f)) {
+        ecrireAtomique(f, JSON.stringify(this.base.d), 0o600);
+        const liste = fs.readdirSync(CHEMINS.sauvegardes).filter((n) => /^base-\d{4}-\d\d-\d\d\.json$/.test(n)).sort();
+        for (const vieux of liste.slice(0, Math.max(0, liste.length - 14))) fs.unlinkSync(path.join(CHEMINS.sauvegardes, vieux));
+      }
+    } catch (e) {
+      journal.erreur('sauvegarde :', e.message);
+    }
+  }
+
+  // --- Vues ---------------------------------------------------------------
+
+  vue(c, maintenant = Date.now()) {
+    const etat = R.etatCompte(c, this.base, maintenant);
+    const r = c.revendeur ? this.base.revendeur(c.revendeur) : null;
+    return {
+      nom: c.nom,
+      motDePasse: c.motDePasse,
+      uuid: c.uuid,
+      lienSuivi: fiche.lienSuivi(c, this.base.reglages),
+      revendeur: r ? { id: r.id, nom: r.nom } : null,
+      cree: c.cree,
+      expire: c.expire,
+      appareils: c.appareils,
+      enLigne: (this.sessions.get(c.nom) || []).length,
+      quotaOctets: c.quotaOctets || null,
+      utilise: c.utilise,
+      protocoles: c.protocoles,
+      alertes: (c.alertes || []).length,
+      etat,
+      libelleEtat: R.LIBELLES_ETAT[etat],
+      bloque: !!c.bloque,
+      test: !!c.test,
+      note: c.note || '',
+    };
+  }
+
+  vueRevendeur(r) {
+    const enLigne = new Map([...this.sessions].map(([n, l]) => [n, l.length]));
+    return {
+      id: r.id,
+      nom: r.nom,
+      etat: R.etatRevendeur(r),
+      bloque: !!r.bloque,
+      expire: r.expire || null,
+      limiteComptes: r.limiteComptes,
+      limiteAppareils: r.limiteAppareils || null,
+      quotaOctets: r.quotaOctets || null,
+      protocoles: r.protocoles,
+      dureeMaxJours: r.dureeMaxJours || null,
+      tests: !!r.tests,
+      note: r.note || '',
+      cree: r.cree,
+      stats: R.statsRevendeur(r, this.base, enLigne),
+    };
+  }
+
+  // --- Sessions du panel --------------------------------------------------
+
+  signer(donnees) {
+    const p = b64(JSON.stringify(donnees));
+    const s = crypto.createHmac('sha256', this.secret).update(p).digest('base64url');
+    return `${p}.${s}`;
+  }
+
+  jetonPour(role, compte) {
+    return this.signer({ r: role, i: compte.id, v: compte.ver, e: Date.now() + DUREE_SESSION });
+  }
+
+  verifierJeton(jeton) {
+    const [p, s] = String(jeton || '').split('.');
+    if (!p || !s) throw new ErreurCorridor('Session expirée : reconnectez-vous.', 401);
+    const attendu = crypto.createHmac('sha256', this.secret).update(p).digest('base64url');
+    if (s.length !== attendu.length || !crypto.timingSafeEqual(Buffer.from(s), Buffer.from(attendu))) {
+      throw new ErreurCorridor('Session invalide : reconnectez-vous.', 401);
+    }
+    let d;
+    try {
+      d = JSON.parse(Buffer.from(p, 'base64url').toString());
+    } catch {
+      throw new ErreurCorridor('Session invalide.', 401);
+    }
+    if (!d.e || d.e < Date.now()) throw new ErreurCorridor('Session expirée : reconnectez-vous.', 401);
+    const compte = d.r === 'admin' ? this.base.admin(d.i) : this.base.revendeur(d.i);
+    if (!compte || compte.ver !== d.v) throw new ErreurCorridor('Session fermée : reconnectez-vous.', 401);
+    return { role: d.r, id: compte.id, nom: compte.nom };
+  }
+
+  limiterEssais(cle) {
+    const maintenant = Date.now();
+    const liste = (this.essais.get(cle) || []).filter((t) => t > maintenant - 15 * 60000);
+    this.essais.set(cle, liste);
+    if (liste.length >= 8) {
+      const attente = Math.ceil((liste[0] + 15 * 60000 - maintenant) / 60000);
+      throw new ErreurCorridor(`Trop d'essais : réessayez dans ${attente} min.`, 429);
+    }
+  }
+
+  // --- Les actions --------------------------------------------------------
+
+  qui(acteur) {
+    return acteur.role === 'root' ? 'root' : `${acteur.role}:${acteur.nom}`;
+  }
+
+  // Le nom exact, sinon le seul compte qui s'écrit pareil aux majuscules près.
+  compteGerable(acteur, nom) {
+    const n = String(nom || '').trim();
+    let c = this.base.compte(n);
+    if (!c) {
+      const proches = this.base.d.comptes.filter((x) => x.nom.toLowerCase() === n.toLowerCase());
+      if (proches.length === 1) [c] = proches;
+    }
+    if (!c || !R.peutGerer(acteur, c)) throw new ErreurCorridor(`Compte « ${nom} » introuvable.`, 404);
+    return c;
+  }
+
+  revendeurDe(acteur) {
+    return acteur.role === 'revendeur' ? this.base.revendeur(acteur.id) : null;
+  }
+
+  connexion({ nom, motDePasse, ip }) {
+    const n = String(nom || '').trim().toLowerCase();
+    this.limiterEssais(`ip:${ip || '?'}`);
+    this.limiterEssais(`nom:${n}`);
+    const a = this.base.adminParNom(n);
+    const r = a ? null : this.base.revendeurParNom(n);
+    const compte = a || r;
+    if (!compte || !verifierEmpreinte(motDePasse, compte.hash)) {
+      for (const cle of [`ip:${ip || '?'}`, `nom:${n}`]) this.essais.get(cle).push(Date.now());
+      if (compte) this.base.noter('systeme', 'connexion_refusee', `Mot de passe faux pour « ${n} » (${ip || '?'})`, r ? r.id : null);
+      throw new ErreurCorridor('Nom ou mot de passe incorrect.', 401);
+    }
+    this.essais.delete(`nom:${n}`);
+    const role = a ? 'admin' : 'revendeur';
+    this.base.noter(`${role}:${compte.nom}`, 'connexion', `Connexion depuis ${ip || '?'}`, r ? r.id : null);
+    return { jeton: this.jetonPour(role, compte), role, nom: compte.nom };
+  }
+
+  profil(acteur) {
+    const g = this.base.reglages;
+    const r = this.revendeurDe(acteur);
+    return {
+      role: acteur.role,
+      nom: acteur.nom,
+      version: VERSION,
+      marque: g.marque,
+      modules: g.modules,
+      protocolesPermis: r ? r.protocoles : R.PROTOCOLES,
+      revendeur: r ? this.vueRevendeur(r) : null,
+      testsHeuresMax: g.tests.heuresMax,
+      simulation: SIMULATION,
+    };
+  }
+
+  changerMonMotDePasse(acteur, { ancien, nouveau }) {
+    const compte = acteur.role === 'admin' ? this.base.admin(acteur.id) : this.base.revendeur(acteur.id);
+    if (!compte) throw new ErreurCorridor('Compte introuvable.', 404);
+    if (acteur.role !== 'root' && !verifierEmpreinte(ancien, compte.hash)) throw new ErreurCorridor('Mot de passe actuel incorrect.');
+    if (String(nouveau || '').length < 8) throw new ErreurCorridor('Nouveau mot de passe : 8 caractères au moins.');
+    compte.hash = empreinte(nouveau);
+    compte.ver += 1; // ferme les autres sessions
+    this.base.noter(this.qui(acteur), 'mot_de_passe', 'Mot de passe du panel changé', acteur.role === 'revendeur' ? compte.id : null);
+    this.base.sauverMaintenant();
+    return { jeton: this.jetonPour(acteur.role, compte) };
+  }
+
+  tableau(acteur) {
+    const maintenant = Date.now();
+    const r = this.revendeurDe(acteur);
+    const comptes = r ? this.base.comptesDe(r.id) : this.base.d.comptes;
+    const s = { total: comptes.length, actifs: 0, expires: 0, bloques: 0, tests: 0, enLigne: 0, connexions: 0, bientot: 0, data: 0 };
+    for (const c of comptes) {
+      const e = R.etatCompte(c, this.base, maintenant);
+      if (e === 'actif') s.actifs += 1;
+      else if (e === 'expire') s.expires += 1;
+      else s.bloques += 1;
+      if (c.test) s.tests += 1;
+      const n = (this.sessions.get(c.nom) || []).length;
+      if (n) s.enLigne += 1;
+      s.connexions += n;
+      if (e === 'actif' && c.expire && c.expire - maintenant < 3 * JOUR) s.bientot += 1;
+      s.data += c.utilise;
+    }
+    const journalRecent = this.base.d.journal.filter((j) => !r || j.rev === r.id).slice(-8).reverse();
+    const res = { comptes: s, journal: journalRecent, maintenant };
+    if (acteur.role !== 'revendeur') {
+      res.systeme = {
+        nom: systeme.nomSysteme(),
+        ip: this.base.reglages.ip,
+        domaine: this.base.reglages.domaine,
+        version: VERSION,
+        mesures: this.mesures.slice(-60),
+        services: this.etatServices(),
+        revendeurs: this.base.d.revendeurs.length,
+        orphelins: this.orphelins.length,
+      };
+    } else {
+      res.revendeur = this.vueRevendeur(r);
+    }
+    return res;
+  }
+
+  etatServices() {
+    const m = this.base.reglages.modules;
+    const noms = Object.keys(SERVICES).filter((s) => {
+      const module = Object.keys(SERVICE_MODULE).find((k) => SERVICE_MODULE[k] === s);
+      return !module || m[module];
+    });
+    const etats = systeme.etatServices(noms);
+    return noms.map((n) => ({ nom: n, libelle: SERVICES[n], etat: etats[n] }));
+  }
+
+  listeComptes(acteur) {
+    const maintenant = Date.now();
+    const r = this.revendeurDe(acteur);
+    const comptes = r ? this.base.comptesDe(r.id) : this.base.d.comptes;
+    return { comptes: comptes.map((c) => this.vue(c, maintenant)).sort((a, b) => b.cree - a.cree) };
+  }
+
+  // Champs d'un compte à créer, validés.
+  lireChamps(p, acteur, test) {
+    const g = this.base.reglages;
+    const r = this.revendeurDe(acteur);
+    const permis = r ? r.protocoles : R.PROTOCOLES;
+    const parDefaut = permis.filter((x) => x === 'ssh' || x === 'v2ray');
+    const champs = {
+      motDePasse: p.motDePasse ? R.motDePasse(p.motDePasse) : motDePasseAleatoire(8),
+      appareils: R.entier(p.appareils ?? 1, 1, 100, 'Appareils'),
+      quotaOctets: R.quota(p.quotaGo),
+      protocoles: R.protocoles(p.protocoles, parDefaut.length ? parDefaut : permis),
+      note: R.texteCourt(p.note),
+      test,
+    };
+    if (test) {
+      champs.heures = R.entier(p.heures ?? 2, 1, g.tests.heuresMax, 'Durée du test (heures)');
+      champs.jours = 0;
+    } else {
+      champs.jours = R.entier(p.jours ?? 30, 1, 3650, 'Durée (jours)');
+      champs.heures = 0;
+    }
+    return champs;
+  }
+
+  creerCompte(acteur, p, test = false) {
+    const g = this.base.reglages;
+    let nom;
+    if (p.nom) nom = R.nomCompte(p.nom);
+    else {
+      do nom = `${test ? 'test' : 'client'}${crypto.randomInt(1000, 9999)}`; while (this.base.compte(nom));
+    }
+    if (this.base.compte(nom)) throw new ErreurCorridor(`« ${nom} » existe déjà.`);
+    if (systeme.existeSurLeSysteme(nom)) throw new ErreurCorridor(`« ${nom} » est déjà un compte du VPS : choisissez un autre nom.`);
+    const champs = this.lireChamps(p, acteur, test);
+    const r = this.revendeurDe(acteur);
+    let revendeur = r ? r.id : null;
+    if (acteur.role !== 'revendeur' && p.revendeur) {
+      const rv = this.base.revendeur(p.revendeur);
+      if (!rv) throw new ErreurCorridor('Revendeur introuvable.');
+      revendeur = rv.id;
+    }
+    if (r) R.verifierRevendeur(r, this.base, champs);
+    if (champs.protocoles.includes('zivpn') && !udp.motDePasseZivpnLibre(this.base, nom, champs.motDePasse)) {
+      throw new ErreurCorridor('Ce mot de passe sert déjà à un autre compte ZiVPN : choisissez-en un autre.');
+    }
+    const maintenant = Date.now();
+    const c = {
+      nom,
+      motDePasse: champs.motDePasse,
+      uuid: crypto.randomUUID(),
+      lien: nouveauLien(),
+      revendeur,
+      cree: maintenant,
+      expire: R.finDepuis(maintenant, champs.jours, champs.heures),
+      appareils: champs.appareils,
+      quotaOctets: champs.quotaOctets,
+      utilise: 0,
+      protocoles: champs.protocoles,
+      bloque: false,
+      test,
+      note: champs.note,
+    };
+    systeme.creerUtilisateur(c.nom, c.motDePasse, c.expire);
+    this.uids = systeme.utilisateursCorridor();
+    this.ombre.set(c.nom, { verrouille: false, expireJour: systeme.jourSecurite(c.expire) });
+    this.base.ajouterCompte(c);
+    this.base.noter(this.qui(acteur), test ? 'test_cree' : 'compte_cree',
+      `« ${c.nom} » créé : ${test ? `${champs.heures} h` : `${champs.jours} j`}, ${c.appareils} appareil(s), data ${c.quotaOctets ? formatOctets(c.quotaOctets) : 'illimitée'}`, revendeur);
+    this.planifierSynchro();
+    return { compte: this.vue(c), fiche: fiche.construire(c, g) };
+  }
+
+  creerMultiples(acteur, p) {
+    const prefixe = String(p.prefixe || '').trim().toLowerCase();
+    if (!/^[a-z][a-z0-9_-]{1,20}$/.test(prefixe)) throw new ErreurCorridor('Préfixe : 2 à 21 caractères, minuscules et chiffres, une lettre au début.');
+    const nombre = R.entier(p.nombre, 1, 200, 'Nombre de comptes');
+    const crees = [];
+    const erreurs = [];
+    let i = 1;
+    while (crees.length < nombre && i < nombre + 1000) {
+      const nom = `${prefixe}${i}`;
+      i += 1;
+      if (this.base.compte(nom) || systeme.existeSurLeSysteme(nom)) continue;
+      try {
+        crees.push(this.creerCompte(acteur, { ...p, nom, motDePasse: p.motDePasse || undefined }));
+      } catch (e) {
+        erreurs.push(e.message);
+        break; // limite du revendeur atteinte, par exemple
+      }
+    }
+    return {
+      crees: crees.map((x) => x.compte),
+      texte: crees.map((x) => x.fiche.texte).join('\n\n'),
+      erreurs,
+    };
+  }
+
+  modifierCompte(acteur, p) {
+    const c = this.compteGerable(acteur, p.nom);
+    const r = this.revendeurDe(acteur);
+    const nouveau = {
+      appareils: p.appareils !== undefined ? R.entier(p.appareils, 1, 100, 'Appareils') : c.appareils,
+      quotaOctets: p.quotaGo !== undefined ? R.quota(p.quotaGo) : c.quotaOctets,
+      protocoles: p.protocoles !== undefined ? R.protocoles(p.protocoles) : c.protocoles,
+    };
+    if (r) R.verifierRevendeur(r, this.base, nouveau, c);
+    const mdp = p.motDePasse ? R.motDePasse(p.motDePasse) : null;
+    const zivpn = nouveau.protocoles.includes('zivpn');
+    if (zivpn && !udp.motDePasseZivpnLibre(this.base, c.nom, mdp || c.motDePasse)) {
+      throw new ErreurCorridor('Ce mot de passe sert déjà à un autre compte ZiVPN : choisissez-en un autre.');
+    }
+    const changes = [];
+    if (mdp && mdp !== c.motDePasse) {
+      systeme.changerMotsDePasse([{ nom: c.nom, motDePasse: mdp }]);
+      const o = this.ombre.get(c.nom);
+      if (o) o.verrouille = false; // chpasswd a retiré le verrou : appliquerEtats le remet si besoin
+      c.motDePasse = mdp;
+      changes.push('mot de passe');
+    }
+    if (nouveau.appareils !== c.appareils) changes.push(`${nouveau.appareils} appareil(s)`);
+    if (nouveau.quotaOctets !== c.quotaOctets) changes.push(`data ${nouveau.quotaOctets ? formatOctets(nouveau.quotaOctets) : 'illimitée'}`);
+    if (nouveau.protocoles.join() !== c.protocoles.join()) changes.push(`protocoles ${nouveau.protocoles.join(', ')}`);
+    Object.assign(c, nouveau);
+    if (p.note !== undefined) c.note = R.texteCourt(p.note);
+    if (acteur.role !== 'revendeur') {
+      if (p.expire !== undefined && p.expire !== null && p.expire !== '') {
+        const t = Number(p.expire);
+        if (!Number.isFinite(t) || t < 0) throw new ErreurCorridor('Date de fin invalide.');
+        c.expire = t;
+        changes.push(`fin le ${dateFr(t)}`);
+      }
+      if (p.revendeur !== undefined) {
+        const rv = p.revendeur ? this.base.revendeur(p.revendeur) : null;
+        if (p.revendeur && !rv) throw new ErreurCorridor('Revendeur introuvable.');
+        c.revendeur = rv ? rv.id : null;
+        changes.push(rv ? `confié à ${rv.nom}` : 'repris par l\'administrateur');
+      }
+    }
+    this.base.noter(this.qui(acteur), 'compte_modifie', `« ${c.nom} » : ${changes.join(', ') || 'note'}`, c.revendeur);
+    this.planifierSynchro();
+    return { compte: this.vue(c) };
+  }
+
+  prolongerCompte(acteur, p) {
+    const c = this.compteGerable(acteur, p.nom);
+    const jours = R.entier(p.jours, 1, 3650, 'Jours à ajouter');
+    const r = this.revendeurDe(acteur);
+    if (r) R.verifierRevendeur(r, this.base, { appareils: c.appareils, quotaOctets: c.quotaOctets, protocoles: c.protocoles, jours }, c);
+    const depart = Math.max(Date.now(), c.expire || 0);
+    c.expire = depart + jours * JOUR;
+    c.test = false; // un test prolongé devient un compte normal
+    this.base.noter(this.qui(acteur), 'compte_prolonge', `« ${c.nom} » : +${jours} j, fin le ${dateFr(c.expire)}`, c.revendeur);
+    this.planifierSynchro();
+    return { compte: this.vue(c) };
+  }
+
+  bloquerCompte(acteur, p) {
+    const c = this.compteGerable(acteur, p.nom);
+    c.bloque = !!p.bloque;
+    this.base.noter(this.qui(acteur), c.bloque ? 'compte_bloque' : 'compte_debloque', `« ${c.nom} » ${c.bloque ? 'bloqué' : 'débloqué'}`, c.revendeur);
+    this.appliquerEtats();
+    this.planifierSynchro();
+    return { compte: this.vue(c) };
+  }
+
+  remettreAZero(acteur, p) {
+    const c = this.compteGerable(acteur, p.nom);
+    c.utilise = 0;
+    this.base.noter(this.qui(acteur), 'compte_data_zero', `Data de « ${c.nom} » remise à zéro`, c.revendeur);
+    this.planifierSynchro();
+    return { compte: this.vue(c) };
+  }
+
+  supprimerCompte(c, qui) {
+    if (c.revendeur) {
+      const r = this.base.revendeur(c.revendeur);
+      if (r) r.consommeSupprimes = (r.consommeSupprimes || 0) + c.utilise;
+    }
+    systeme.supprimerUtilisateur(c.nom, this.uids.get(c.nom));
+    this.uids.delete(c.nom);
+    this.ombre.delete(c.nom);
+    this.sessions.delete(c.nom);
+    this.base.retirerCompte(c.nom);
+    if (qui !== 'systeme') this.base.noter(qui, 'compte_supprime', `« ${c.nom} » supprimé`, c.revendeur);
+  }
+
+  supprimerComptes(acteur, p) {
+    const noms = [].concat(p.noms || p.nom || []);
+    if (!noms.length) throw new ErreurCorridor('Aucun compte choisi.');
+    const faits = [];
+    for (const nom of noms) {
+      const c = this.compteGerable(acteur, nom);
+      this.supprimerCompte(c, this.qui(acteur));
+      faits.push(c.nom);
+    }
+    this.planifierSynchro();
+    return { supprimes: faits };
+  }
+
+  supprimerExpires(acteur) {
+    const maintenant = Date.now();
+    const r = this.revendeurDe(acteur);
+    const liste = (r ? this.base.comptesDe(r.id) : this.base.d.comptes)
+      .filter((c) => R.etatCompte(c, this.base, maintenant) === 'expire');
+    for (const c of liste) this.supprimerCompte(c, this.qui(acteur));
+    this.planifierSynchro();
+    return { supprimes: liste.map((c) => c.nom) };
+  }
+
+  ficheCompte(acteur, p) {
+    const c = this.compteGerable(acteur, p.nom);
+    return { compte: this.vue(c), fiche: fiche.construire(c, this.base.reglages) };
+  }
+
+  // --- Alertes sur le téléphone du client (notifications web) -------------
+
+  sujetVapid() {
+    const g = this.base.reglages;
+    return g.email ? `mailto:${g.email}` : `https://${g.domaine || g.ip || 'localhost'}`;
+  }
+
+  // Texte d'une alerte, dans la langue du navigateur du client.
+  messageAlerte(type, c, en) {
+    const g = this.base.reglages;
+    const T = (fr, anglais) => (en ? anglais : fr);
+    const o = (x) => formatOctets(x).replace(' Go', en ? ' GB' : ' Go').replace(' Mo', en ? ' MB' : ' Mo').replace(' Ko', en ? ' KB' : ' Ko');
+    const restant = c.quotaOctets ? Math.max(0, c.quotaOctets - c.utilise) : null;
+    const contact = g.marque.contact ? `\n📞 ${g.marque.contact}` : '';
+    const m = {
+      palier: {
+        titre: T(`📦 ${o(c.utilise)} utilisés`, `📦 ${o(c.utilise)} used`),
+        corps: restant !== null
+          ? T(`Il vous reste ${o(restant)} sur ${o(c.quotaOctets)}.`, `${o(restant)} left out of ${o(c.quotaOctets)}.`)
+          : T('Votre data est illimitée.', 'Your data is unlimited.'),
+      },
+      q80: {
+        titre: T('⚠️ Plus que 20 % de votre data', '⚠️ Less than 20% of your data left'),
+        corps: T(`Il vous reste ${o(restant || 0)}. Pensez à recharger.`, `${o(restant || 0)} left. Remember to top up.`) + contact,
+      },
+      q100: {
+        titre: T('⛔ Data épuisée', '⛔ Data used up'),
+        corps: T('Votre forfait est terminé : contactez votre vendeur pour recharger.', 'Your plan is used up: contact your seller to top up.') + contact,
+      },
+      fin: {
+        titre: T('⏰ Votre compte se termine bientôt', '⏰ Your account ends soon'),
+        corps: T(`Fin le ${dateFr(c.expire)} : contactez votre vendeur pour prolonger.`, `Ends on ${dateFr(c.expire)}: contact your seller to renew.`) + contact,
+      },
+      expire: {
+        titre: T('⛔ Compte expiré', '⛔ Account expired'),
+        corps: T('Contactez votre vendeur pour le prolonger.', 'Contact your seller to renew it.') + contact,
+      },
+      bienvenue: {
+        titre: T('🔔 Alertes activées', '🔔 Alerts on'),
+        corps: T(`Vous serez prévenu tous les ${g.alertes.palierMo} Mo, quand votre data baisse et avant la fin de votre compte.`,
+          `You will be told every ${g.alertes.palierMo} MB, when your data runs low and before your account ends.`),
+      },
+      test: {
+        titre: T('🔔 Essai d\'alerte', '🔔 Test alert'),
+        corps: T(`Les alertes de ${g.marque.nom} marchent sur ce téléphone.`, `${g.marque.nom} alerts work on this phone.`),
+      },
+    }[type];
+    return { ...m, titre: `${g.marque.nom} · ${m.titre}`, url: fiche.lienSuivi(c, g), tag: `corridor-${c.nom}-${type}` };
+  }
+
+  // Envoie une alerte à tous les téléphones abonnés du compte ; oublie ceux
+  // que le service ne connaît plus. Rend { envoyes, echecs }.
+  async notifier(c, type) {
+    const abonnements = (c.alertes || []).slice();
+    let envoyes = 0;
+    for (const a of abonnements) {
+      const urgence = ['q100', 'expire', 'q80', 'fin'].includes(type) ? 'high' : 'normal';
+      const r = await push.envoyer(a, this.messageAlerte(type, c, a.langue === 'en'), this.sujetVapid(), { urgence });
+      if (r.ok) envoyes += 1;
+      if (r.perime) {
+        c.alertes = (c.alertes || []).filter((x) => x.endpoint !== a.endpoint);
+        this.base.marquer();
+      }
+    }
+    return { envoyes, echecs: abonnements.length - envoyes };
+  }
+
+  // Au tour de l'agent : chaque palier de data franchi (500 Mo par défaut),
+  // 80 % et 100 % du forfait, fin dans les prochaines heures, fin passée.
+  // Une alerte à la fois par compte (la plus importante), jamais deux fois.
+  alerter(maintenant) {
+    const g = this.base.reglages.alertes;
+    if (!g.actif) return;
+    const palier = Math.max(50, Number(g.palierMo) || 500) * 1024 * 1024;
+    for (const c of this.base.d.comptes) {
+      if (!c.alertes || !c.alertes.length) continue;
+      const e = c.alertesEtat || (c.alertesEtat = {});
+      const avant = JSON.stringify(e);
+      const types = [];
+      const n = Math.floor(c.utilise / palier);
+      if (e.palier === undefined || n < e.palier) e.palier = n; // abonnement neuf ou data remise à zéro
+      else if (n > e.palier) {
+        e.palier = n;
+        types.push('palier');
+      }
+      if (c.quotaOctets) {
+        const part = c.utilise / c.quotaOctets;
+        if (part < 0.8) e.q80 = false;
+        if (part < 1) e.q100 = false;
+        if (part >= 1 && !e.q100) {
+          e.q100 = true;
+          e.q80 = true;
+          types.push('q100');
+        } else if (g.quota80 && part >= 0.8 && !e.q80) {
+          e.q80 = true;
+          types.push('q80');
+        }
+      }
+      if (c.expire) {
+        const reste = c.expire - maintenant;
+        if (reste <= 0 && e.expire !== c.expire) {
+          e.expire = c.expire;
+          e.fin = c.expire;
+          types.push('expire');
+        } else if (reste > 0 && reste <= (g.finAvantHeures || 24) * HEURE && e.fin !== c.expire) {
+          e.fin = c.expire;
+          types.push('fin');
+        }
+      }
+      if (JSON.stringify(e) !== avant) this.base.marquer();
+      const ordre = ['q100', 'expire', 'q80', 'fin', 'palier'];
+      const type = ordre.find((t) => types.includes(t));
+      if (type) this.notifier(c, type).catch((err) => journal.alerte('alerte :', err.message));
+    }
+  }
+
+  compteDuLien(lien) {
+    const l = String(lien || '');
+    const c = /^[A-Za-z0-9_-]{16,64}$/.test(l) ? this.base.compteParLien(l) : null;
+    if (!c) throw new ErreurCorridor('Lien inconnu ou remplacé : demandez le nouveau lien à votre vendeur.', 404);
+    return c;
+  }
+
+  // Depuis la page de suivi : ce téléphone recevra les alertes du compte.
+  async abonner(p) {
+    const c = this.compteDuLien(p.lien);
+    if (!this.base.reglages.alertes.actif) throw new ErreurCorridor('Les alertes ne sont pas activées sur ce serveur.', 403);
+    const a = p.abonnement;
+    if (!push.abonnementValide(a)) throw new ErreurCorridor('Abonnement aux notifications invalide.');
+    const nouveau = { endpoint: a.endpoint, keys: { p256dh: a.keys.p256dh, auth: a.keys.auth }, langue: p.langue === 'en' ? 'en' : 'fr', cree: Date.now() };
+    c.alertes = (c.alertes || []).filter((x) => x.endpoint !== a.endpoint);
+    c.alertes.push(nouveau);
+    if (c.alertes.length > 5) c.alertes.splice(0, c.alertes.length - 5); // 5 téléphones au plus
+    c.alertesEtat = c.alertesEtat || {};
+    this.base.noter('systeme', 'alertes', `« ${c.nom} » a activé les alertes (${c.alertes.length} téléphone(s))`, c.revendeur);
+    this.base.sauverMaintenant();
+    const r = await push.envoyer(nouveau, this.messageAlerte('bienvenue', c, nouveau.langue === 'en'), this.sujetVapid(), { urgence: 'normal' });
+    return { ok: true, envoye: r.ok };
+  }
+
+  desabonner(p) {
+    const c = this.compteDuLien(p.lien);
+    const avant = (c.alertes || []).length;
+    c.alertes = (c.alertes || []).filter((x) => x.endpoint !== String(p.endpoint || ''));
+    if (c.alertes.length !== avant) this.base.marquer();
+    return { ok: true };
+  }
+
+  async alerteTest(acteur, p) {
+    const c = this.compteGerable(acteur, p.nom);
+    if (!(c.alertes || []).length) {
+      throw new ErreurCorridor(`« ${c.nom} » n'a pas activé les alertes : il doit ouvrir son lien de suivi et appuyer sur « Activer les alertes ».`);
+    }
+    const r = await this.notifier(c, 'test');
+    this.base.noter(this.qui(acteur), 'alerte_test', `Alerte d'essai envoyée à « ${c.nom} » : ${r.envoyes} reçue(s), ${r.echecs} échec(s)`, c.revendeur);
+    return r;
+  }
+
+  // Le lien de suivi a circulé : un nouveau, l'ancien ne marche plus.
+  remplacerLien(acteur, p) {
+    const c = this.compteGerable(acteur, p.nom);
+    c.lien = nouveauLien();
+    c.alertes = []; // un inconnu a pu s'abonner avec l'ancien lien
+    this.base.noter(this.qui(acteur), 'lien_remplace', `Nouveau lien de suivi pour « ${c.nom} » (alertes à réactiver)`, c.revendeur);
+    this.base.marquer();
+    return { compte: this.vue(c), fiche: fiche.construire(c, this.base.reglages) };
+  }
+
+  // Page publique du client (/c/<jeton>) : son état et sa consommation,
+  // sans connexion au panel. Ni mot de passe, ni liens, ni identifiant V2Ray.
+  suivi(p) {
+    const lien = String(p.lien || '');
+    const c = /^[A-Za-z0-9_-]{16,64}$/.test(lien) ? this.base.compteParLien(lien) : null;
+    const g = this.base.reglages;
+    if (!c) throw new ErreurCorridor('Lien inconnu ou remplacé : demandez le nouveau lien à votre vendeur.', 404);
+    const v = this.vue(c);
+    return {
+      nom: v.nom,
+      etat: v.etat,
+      libelleEtat: v.libelleEtat,
+      test: v.test,
+      cree: v.cree,
+      expire: v.expire,
+      resteMs: v.expire ? Math.max(0, v.expire - Date.now()) : null,
+      appareils: v.appareils,
+      enLigne: v.enLigne,
+      quotaOctets: v.quotaOctets,
+      utilise: v.utilise,
+      restant: v.quotaOctets ? Math.max(0, v.quotaOctets - v.utilise) : null,
+      protocoles: v.protocoles,
+      marque: { nom: g.marque.nom, contact: g.marque.contact, message: g.marque.message },
+      alertes: { actif: !!g.alertes.actif, cle: g.alertes.actif ? push.clesVapid().publique : null, palierMo: g.alertes.palierMo },
+      maintenant: Date.now(),
+    };
+  }
+
+  // --- Revendeurs -----------------------------------------------------------
+
+  nomPanel(nom) {
+    const n = String(nom || '').trim().toLowerCase();
+    if (!/^[a-z0-9][a-z0-9_.-]{2,31}$/.test(n)) throw new ErreurCorridor('Nom : 3 à 32 caractères (minuscules, chiffres, . - _).');
+    if (this.base.adminParNom(n) || this.base.revendeurParNom(n)) throw new ErreurCorridor(`« ${n} » existe déjà.`);
+    return n;
+  }
+
+  lireRevendeur(p, ancien = {}) {
+    const val = (k, f, defaut) => (p[k] !== undefined ? f(p[k]) : (ancien[k] !== undefined ? ancien[k] : defaut));
+    const r = {
+      limiteComptes: val('limiteComptes', (v) => R.entier(v, 1, 100000, 'Nombre de comptes'), 10),
+      limiteAppareils: val('limiteAppareils', (v) => (v === '' || v === null || Number(v) === 0 ? null : R.entier(v, 1, 1000000, 'Appareils')), null),
+      dureeMaxJours: val('dureeMaxJours', (v) => (v === '' || v === null || Number(v) === 0 ? null : R.entier(v, 1, 3650, 'Durée maximale')), null),
+      protocoles: val('protocoles', (v) => R.protocoles(v), ['ssh', 'v2ray']),
+      tests: val('tests', (v) => !!v, true),
+      note: val('note', (v) => R.texteCourt(v, 300), ''),
+    };
+    if (p.quotaGo !== undefined) r.quotaOctets = R.quota(p.quotaGo);
+    else r.quotaOctets = ancien.quotaOctets !== undefined ? ancien.quotaOctets : null;
+    return r;
+  }
+
+  listeRevendeurs() {
+    return { revendeurs: this.base.d.revendeurs.map((r) => this.vueRevendeur(r)) };
+  }
+
+  creerRevendeur(acteur, p) {
+    const nom = this.nomPanel(p.nom);
+    const mdp = String(p.motDePasse || '') || motDePasseAleatoire(10);
+    if (mdp.length < 6) throw new ErreurCorridor('Mot de passe du revendeur : 6 caractères au moins.');
+    const jours = p.jours === '' || p.jours === undefined || p.jours === null || Number(p.jours) === 0 ? null : R.entier(p.jours, 1, 3650, 'Validité (jours)');
+    const r = {
+      id: this.base.nouvelId(),
+      nom,
+      hash: empreinte(mdp),
+      ver: 1,
+      bloque: false,
+      expire: jours ? Date.now() + jours * JOUR : null,
+      consommeSupprimes: 0,
+      cree: Date.now(),
+      ...this.lireRevendeur(p),
+    };
+    this.base.d.revendeurs.push(r);
+    this.base.noter(this.qui(acteur), 'revendeur_cree', `Revendeur « ${nom} » : ${r.limiteComptes} compte(s), ${jours ? `${jours} j` : 'sans fin'}`, r.id);
+    this.base.sauverMaintenant();
+    return { revendeur: this.vueRevendeur(r), motDePasse: mdp };
+  }
+
+  revendeurParId(id) {
+    const r = this.base.revendeur(id);
+    if (!r) throw new ErreurCorridor('Revendeur introuvable.', 404);
+    return r;
+  }
+
+  modifierRevendeur(acteur, p) {
+    const r = this.revendeurParId(p.id);
+    Object.assign(r, this.lireRevendeur(p, r));
+    if (p.expire !== undefined) {
+      r.expire = p.expire === null || p.expire === '' ? null : Number(p.expire);
+    }
+    if (p.motDePasse) {
+      if (String(p.motDePasse).length < 6) throw new ErreurCorridor('Mot de passe : 6 caractères au moins.');
+      r.hash = empreinte(p.motDePasse);
+      r.ver += 1;
+    }
+    this.base.noter(this.qui(acteur), 'revendeur_modifie', `Revendeur « ${r.nom} » modifié${p.motDePasse ? ' (mot de passe changé)' : ''}`, r.id);
+    this.base.marquer();
+    this.planifierSynchro();
+    return { revendeur: this.vueRevendeur(r) };
+  }
+
+  prolongerRevendeur(acteur, p) {
+    const r = this.revendeurParId(p.id);
+    const jours = R.entier(p.jours, 1, 3650, 'Jours');
+    r.expire = Math.max(Date.now(), r.expire || Date.now()) + jours * JOUR;
+    this.base.noter(this.qui(acteur), 'revendeur_prolonge', `Revendeur « ${r.nom} » : +${jours} j (fin le ${dateFr(r.expire)})`, r.id);
+    this.base.marquer();
+    this.planifierSynchro();
+    return { revendeur: this.vueRevendeur(r) };
+  }
+
+  bloquerRevendeur(acteur, p) {
+    const r = this.revendeurParId(p.id);
+    r.bloque = !!p.bloque;
+    if (r.bloque) r.ver += 1; // le revendeur bloqué est déconnecté
+    this.base.noter(this.qui(acteur), r.bloque ? 'revendeur_bloque' : 'revendeur_debloque',
+      `Revendeur « ${r.nom} » ${r.bloque ? 'bloqué : ses comptes sont coupés' : 'débloqué : ses comptes reviennent'}`, r.id);
+    this.base.marquer();
+    this.appliquerEtats();
+    this.planifierSynchro();
+    return { revendeur: this.vueRevendeur(r) };
+  }
+
+  supprimerRevendeur(acteur, p) {
+    const r = this.revendeurParId(p.id);
+    const comptes = this.base.comptesDe(r.id);
+    if (p.avecComptes) for (const c of comptes) this.supprimerCompte(c, this.qui(acteur));
+    else for (const c of comptes) c.revendeur = null;
+    this.base.d.revendeurs = this.base.d.revendeurs.filter((x) => x.id !== r.id);
+    this.base.noter(this.qui(acteur), 'revendeur_supprime',
+      `Revendeur « ${r.nom} » supprimé, ${comptes.length} compte(s) ${p.avecComptes ? 'supprimé(s)' : 'repris par l\'administrateur'}`, null);
+    this.base.sauverMaintenant();
+    this.planifierSynchro();
+    return { ok: true };
+  }
+
+  // --- Administrateurs ------------------------------------------------------
+
+  listeAdmins() {
+    return { admins: this.base.d.admins.map((a) => ({ id: a.id, nom: a.nom, cree: a.cree })) };
+  }
+
+  creerAdmin(acteur, p) {
+    const nom = this.nomPanel(p.nom);
+    if (String(p.motDePasse || '').length < 8) throw new ErreurCorridor('Mot de passe : 8 caractères au moins.');
+    const a = { id: this.base.nouvelId(), nom, hash: empreinte(p.motDePasse), ver: 1, cree: Date.now() };
+    this.base.d.admins.push(a);
+    this.base.noter(this.qui(acteur), 'admin_cree', `Administrateur « ${nom} » créé`);
+    this.base.sauverMaintenant();
+    return { admin: { id: a.id, nom } };
+  }
+
+  supprimerAdmin(acteur, p) {
+    const a = this.base.admin(p.id);
+    if (!a) throw new ErreurCorridor('Administrateur introuvable.', 404);
+    if (a.id === acteur.id) throw new ErreurCorridor('Vous ne pouvez pas supprimer votre propre compte.');
+    if (this.base.d.admins.length < 2) throw new ErreurCorridor('Il faut garder au moins un administrateur.');
+    this.base.d.admins = this.base.d.admins.filter((x) => x.id !== a.id);
+    this.base.noter(this.qui(acteur), 'admin_supprime', `Administrateur « ${a.nom} » supprimé`);
+    this.base.sauverMaintenant();
+    return { ok: true };
+  }
+
+  // Depuis le menu (root) : nouveau mot de passe pour un administrateur.
+  motDePasseAdmin(acteur, p) {
+    const a = this.base.adminParNom(String(p.nom || 'admin').toLowerCase()) || this.base.d.admins[0];
+    const mdp = p.motDePasse || motDePasseAleatoire(12);
+    if (mdp.length < 8) throw new ErreurCorridor('Mot de passe : 8 caractères au moins.');
+    a.hash = empreinte(mdp);
+    a.ver += 1;
+    this.base.noter('root', 'admin_mot_de_passe', `Mot de passe de « ${a.nom} » changé depuis le terminal`);
+    this.base.sauverMaintenant();
+    return { nom: a.nom, motDePasse: mdp };
+  }
+
+  // --- Réglages -------------------------------------------------------------
+
+  lireReglages() {
+    const g = this.base.reglages;
+    return {
+      reglages: g,
+      certificat: this.etatCertificat(),
+      modulesInstalles: { zivpn: udp.installe('zivpn'), udpCustom: udp.installe('udpCustom') },
+      travaux: this.travaux,
+      defaut: reglagesParDefaut(),
+    };
+  }
+
+  async modifierReglages(acteur, p) {
+    const g = this.base.reglages;
+    const n = completer(g, JSON.parse(JSON.stringify(p.reglages || {})));
+    const avertissements = [];
+    // Validation.
+    const port = (v, l) => R.entier(v, 1, 65535, l);
+    n.ports.ssh = port(n.ports.ssh, 'Port SSH');
+    n.ports.panel = port(n.ports.panel, 'Port du panel');
+    n.ports.udpgw = port(n.ports.udpgw, 'Port UDPGW');
+    n.ports.http = [].concat(n.ports.http).map((v) => port(v, 'Port HTTP')).filter((v, i, a) => a.indexOf(v) === i);
+    n.ports.tls = [].concat(n.ports.tls).map((v) => port(v, 'Port SSL')).filter((v, i, a) => a.indexOf(v) === i);
+    if (!n.ports.http.length && !n.ports.tls.length) throw new ErreurCorridor('Gardez au moins un port HTTP ou SSL.');
+    const publics = [...n.ports.http, ...n.ports.tls, n.ports.panel];
+    if (new Set(publics).size !== publics.length) throw new ErreurCorridor('Un même port est donné deux fois (HTTP, SSL, panel).');
+    const internes = Object.values(PORTS_INTERNES);
+    for (const x of publics) if (internes.includes(x) || x === n.ports.ssh) throw new ErreurCorridor(`Le port ${x} est réservé.`);
+    n.domaine = String(n.domaine || '').trim().toLowerCase();
+    if (n.domaine && !/^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/.test(n.domaine)) throw new ErreurCorridor('Nom de domaine invalide (exemple : vpn.mondomaine.com).');
+    n.cdn.hote = String(n.cdn.hote || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+    if (n.cdn.hote && !/^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/.test(n.cdn.hote)) throw new ErreurCorridor('Adresse CDN invalide (exemple : d1234abcd.cloudfront.net).');
+    // La payload tient sur une ligne : les sauts de ligne s'écrivent [crlf].
+    n.cdn.payload = String(n.cdn.payload || '').replace(/[\r\n]+/g, '').trim().slice(0, 4000) || reglagesParDefaut().cdn.payload;
+    n.ip = String(n.ip || '').trim();
+    if (n.ip && !/^\d{1,3}(\.\d{1,3}){3}$/.test(n.ip)) throw new ErreurCorridor('IP invalide.');
+    n.email = String(n.email || '').trim();
+    if (n.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(n.email)) throw new ErreurCorridor('Adresse e-mail invalide.');
+    if (!['101', '200'].includes(String(n.reponse.code))) throw new ErreurCorridor('Réponse du proxy : 101 ou 200.');
+    n.reponse.code = String(n.reponse.code);
+    n.reponse.texte = R.texteCourt(n.reponse.texte, 120);
+    for (const k of ['vless', 'vmess', 'trojan']) {
+      if (!/^\/[A-Za-z0-9_\-/]{1,60}$/.test(n.v2ray[k])) throw new ErreurCorridor(`Chemin ${k} invalide (exemple : /${k}).`);
+    }
+    if (new Set([n.v2ray.vless, n.v2ray.vmess, n.v2ray.trojan]).size !== 3) throw new ErreurCorridor('Les trois chemins V2Ray doivent être différents.');
+    if (!['aucune', 'statique', 'dynamique'].includes(n.banniere.mode)) throw new ErreurCorridor('Bannière : aucune, statique ou dynamique.');
+    n.banniere.texte = String(n.banniere.texte || '').slice(0, 4000);
+    n.marque.nom = R.texteCourt(n.marque.nom, 40) || 'CORRIDOR';
+    n.marque.contact = R.texteCourt(n.marque.contact, 120);
+    n.marque.message = R.texteCourt(n.marque.message, 200);
+    n.sitesBloques = [].concat(n.sitesBloques || []).map((s) => String(s).trim().toLowerCase()).filter((s) => /^[a-z0-9.-]+\.[a-z]{2,}$/.test(s));
+    n.antiRobots.actif = !!n.antiRobots.actif;
+    n.antiRobots.essais = R.entier(n.antiRobots.essais, 3, 100, 'Échecs avant blocage');
+    n.antiRobots.minutes = R.entier(n.antiRobots.minutes, 1, 1440, 'Fenêtre des échecs (minutes)');
+    n.antiRobots.dureeMinutes = R.entier(n.antiRobots.dureeMinutes, 5, 1440, 'Durée du blocage (minutes)');
+    n.antiRobots.exceptions = [].concat(n.antiRobots.exceptions || []).map((x) => String(x).trim()).filter((x) => ipValide(x));
+    n.alertes.actif = !!n.alertes.actif;
+    n.alertes.quota80 = !!n.alertes.quota80;
+    n.alertes.palierMo = R.entier(n.alertes.palierMo, 50, 100000, 'Palier des alertes (Mo)');
+    n.alertes.finAvantHeures = R.entier(n.alertes.finAvantHeures, 1, 240, 'Alerte avant la fin (heures)');
+    n.tests.heuresMax = R.entier(n.tests.heuresMax, 1, 720, 'Durée maximale des tests');
+    n.tests.supprimerALaFin = !!n.tests.supprimerALaFin;
+    n.expires.supprimerApresJours = R.entier(n.expires.supprimerApresJours, 0, 3650, 'Suppression des expirés');
+    if (n.redemarrage.heure && !/^([01]\d|2[0-3]):[0-5]\d$/.test(n.redemarrage.heure)) throw new ErreurCorridor('Heure du redémarrage : HH:MM (exemple 04:30), ou vide.');
+    for (const k of Object.keys(n.modules)) n.modules[k] = !!n.modules[k];
+    n.antiTorrent = !!n.antiTorrent;
+    for (const m of ['zivpn', 'udpCustom']) {
+      if (n.modules[m] && !g.modules[m] && !udp.installe(m)) {
+        avertissements.push(`${m === 'zivpn' ? 'ZiVPN' : 'UDP Custom'} n'est pas encore installé : bouton « Installer » dans Modules.`);
+      }
+    }
+    if (n.domaine && n.domaine !== g.domaine && !SIMULATION) {
+      try {
+        const ips = (await dns.lookup(n.domaine, { all: true, family: 4 })).map((x) => x.address);
+        if (!ips.includes(n.ip || g.ip)) avertissements.push(`${n.domaine} pointe vers ${ips.join(', ')}, pas vers ce VPS (${n.ip || g.ip}). Normal derrière Cloudflare (nuage orange) ; sinon, corrigez le DNS.`);
+      } catch {
+        avertissements.push(`${n.domaine} ne se résout pas encore (DNS) : vérifiez l'enregistrement A.`);
+      }
+    }
+    const portPanelChange = n.ports.panel !== g.ports.panel;
+    this.base.d.reglages = n;
+    this.base.noter(this.qui(acteur), 'reglages', 'Réglages du serveur modifiés');
+    this.base.sauverMaintenant();
+    const erreurs = this.toutAppliquer();
+    if (portPanelChange && !SIMULATION) {
+      setTimeout(() => executer('systemctl', ['restart', 'corridor-panel']), 1500);
+      avertissements.push(`Le panel passe sur le port ${n.ports.panel} : rouvrez-le à cette adresse.`);
+    }
+    return { reglages: n, avertissements, erreurs };
+  }
+
+  // --- Certificat Let's Encrypt -------------------------------------------
+
+  etatCertificat() {
+    const f = path.join(CHEMINS.tls, 'corridor.crt');
+    if (SIMULATION) return { type: 'auto-signé', fin: null, domaine: '' };
+    const r = executer('openssl', ['x509', '-in', f, '-noout', '-enddate', '-issuer', '-subject'], { silencieux: true });
+    if (r.code !== 0) return { type: 'absent', fin: null };
+    const fin = /notAfter=(.+)/.exec(r.sortie);
+    const emetteur = /issuer=(.+)/.exec(r.sortie);
+    const sujet = /subject=.*CN\s*=\s*([^,\n]+)/.exec(r.sortie);
+    return {
+      // Le certificat de secours d'install.sh porte « O = CORRIDOR ».
+      type: emetteur && !/O\s*=\s*CORRIDOR/i.test(emetteur[1]) ? 'Let\'s Encrypt' : 'auto-signé',
+      fin: fin ? Date.parse(fin[1]) : null,
+      domaine: sujet ? sujet[1].trim() : '',
+    };
+  }
+
+  obtenirCertificat(acteur) {
+    const g = this.base.reglages;
+    if (!g.domaine) throw new ErreurCorridor('Réglez d\'abord le nom de domaine (Serveur > Domaine).');
+    if (!g.ports.http.includes(80)) throw new ErreurCorridor('Let\'s Encrypt vérifie par le port 80 : gardez 80 dans les ports HTTP.');
+    if (this.travaux.certificat && this.travaux.certificat.etat === 'en cours') return { travail: this.travaux.certificat };
+    this.travaux.certificat = { etat: 'en cours', message: `Demande pour ${g.domaine}…`, debut: Date.now() };
+    const args = ['certonly', '--webroot', '-w', CHEMINS.acme, '-d', g.domaine, '--non-interactive', '--agree-tos',
+      '--keep-until-expiring', '--deploy-hook', '/usr/local/bin/corridor certificat-installer'];
+    if (g.email) args.push('-m', g.email);
+    else args.push('--register-unsafely-without-email');
+    assurerDossier(path.join(CHEMINS.acme, '.well-known', 'acme-challenge'), 0o755);
+    this.base.noter(this.qui(acteur), 'certificat', `Certificat Let's Encrypt demandé pour ${g.domaine}`);
+    executerAsync('certbot', args, { delai: 240000 }).then((r) => {
+      if (r.code === 0) {
+        try {
+          this.installerCertificat();
+          this.travaux.certificat = { etat: 'fait', message: `Certificat de ${g.domaine} en place, renouvelé tout seul.`, fin: Date.now() };
+        } catch (e) {
+          this.travaux.certificat = { etat: 'erreur', message: e.message, fin: Date.now() };
+        }
+      } else {
+        const detail = (r.erreur || r.sortie).split('\n').filter((l) => /error|Detail|problem|Type/i.test(l)).slice(-4).join(' ');
+        this.travaux.certificat = { etat: 'erreur', message: `certbot a échoué : ${detail || `code ${r.code}`}`, fin: Date.now() };
+      }
+      this.base.noter('systeme', 'certificat', this.travaux.certificat.message);
+    });
+    return { travail: this.travaux.certificat };
+  }
+
+  // Copie le certificat de certbot là où HAProxy et le panel le lisent.
+  installerCertificat() {
+    const d = this.base.reglages.domaine;
+    const dossier = `/etc/letsencrypt/live/${d}`;
+    if (SIMULATION) return { ok: true };
+    if (!d || !fs.existsSync(`${dossier}/fullchain.pem`)) throw new ErreurCorridor('Certificat introuvable chez certbot.');
+    const crt = fs.readFileSync(`${dossier}/fullchain.pem`, 'utf8');
+    const cle = fs.readFileSync(`${dossier}/privkey.pem`, 'utf8');
+    ecrireAtomique(path.join(CHEMINS.tls, 'corridor.crt'), crt, 0o644);
+    ecrireAtomique(path.join(CHEMINS.tls, 'corridor.key'), cle, 0o640);
+    ecrireAtomique(haproxy.PEM, crt + cle, 0o600);
+    executer('chgrp', ['corridor-web', path.join(CHEMINS.tls, 'corridor.key')], { silencieux: true });
+    executer('systemctl', ['reload-or-restart', 'haproxy']);
+    return { ok: true };
+  }
+
+  // --- Modules UDP (installation par install.sh, empreintes fixées) -------
+
+  installerModule(acteur, p) {
+    const module = p.module === 'zivpn' ? 'zivpn' : p.module === 'udpCustom' ? 'udp-custom' : null;
+    if (!module) throw new ErreurCorridor('Module inconnu.');
+    const cle = `module_${p.module}`;
+    if (this.travaux[cle] && this.travaux[cle].etat === 'en cours') return { travail: this.travaux[cle] };
+    this.travaux[cle] = { etat: 'en cours', message: `Installation de ${module}…`, debut: Date.now() };
+    this.base.noter(this.qui(acteur), 'module', `Installation de ${module} demandée`);
+    executerAsync('bash', [path.join(CHEMINS.opt, 'install.sh'), '--module', module], { delai: 300000 }).then((r) => {
+      this.travaux[cle] = r.code === 0
+        ? { etat: 'fait', message: `${module} installé.`, fin: Date.now() }
+        : { etat: 'erreur', message: (r.erreur || r.sortie).trim().split('\n').slice(-3).join(' '), fin: Date.now() };
+      if (r.code === 0) {
+        this.base.reglages.modules[p.module] = true;
+        this.base.sauverMaintenant();
+        this.toutAppliquer();
+      }
+      this.base.noter('systeme', 'module', this.travaux[cle].message);
+    });
+    return { travail: this.travaux[cle] };
+  }
+
+  // --- Services -------------------------------------------------------------
+
+  redemarrerService(acteur, p) {
+    if (!SERVICES[p.nom] || p.nom === 'corridor-agent') throw new ErreurCorridor('Service inconnu.');
+    this.base.noter(this.qui(acteur), 'service', `Service ${p.nom} redémarré`);
+    if (p.nom === 'corridor-panel') {
+      setTimeout(() => executer('systemctl', ['restart', 'corridor-panel']), 800);
+      return { ok: true };
+    }
+    executer('systemctl', ['restart', p.nom === 'ssh' ? 'ssh' : p.nom]);
+    return { services: this.etatServices() };
+  }
+
+  // --- Journal, sauvegardes, import ----------------------------------------
+
+  lireJournal(acteur, p) {
+    const r = this.revendeurDe(acteur);
+    const limite = Math.min(Number(p.limite) || 300, 3000);
+    return { journal: this.base.d.journal.filter((j) => !r || j.rev === r.id).slice(-limite).reverse() };
+  }
+
+  exporter(acteur) {
+    this.base.noter(this.qui(acteur), 'sauvegarde', 'Sauvegarde téléchargée');
+    return { nom: `corridor-${new Date().toISOString().slice(0, 10)}.json`, contenu: JSON.stringify(this.base.d, null, 1) };
+  }
+
+  importer(acteur, p) {
+    let d;
+    try {
+      d = typeof p.contenu === 'string' ? JSON.parse(p.contenu) : p.contenu;
+    } catch {
+      throw new ErreurCorridor('Fichier illisible : ce n\'est pas une sauvegarde de CORRIDOR.');
+    }
+    if (!d || !Array.isArray(d.comptes) || !Array.isArray(d.admins) || !d.admins.length) {
+      throw new ErreurCorridor('Ce fichier n\'est pas une sauvegarde de CORRIDOR (comptes ou administrateurs absents).');
+    }
+    for (const c of d.comptes) {
+      R.nomCompte(c.nom);
+      R.motDePasse(c.motDePasse);
+    }
+    const avant = JSON.stringify(this.base.d);
+    ecrireAtomique(path.join(CHEMINS.sauvegardes, `avant-restauration-${Date.now()}.json`), avant, 0o600);
+    // L'adresse du VPS reste celle de celui-ci (la sauvegarde vient souvent
+    // d'un autre VPS).
+    const ip = this.base.reglages.ip;
+    this.base.remplacer(d);
+    this.base.reglages.ip = ip;
+    this.base.noter(this.qui(acteur), 'restauration', `Sauvegarde restaurée : ${d.comptes.length} compte(s), ${(d.revendeurs || []).length} revendeur(s)`);
+    this.base.sauverMaintenant();
+    this.reconcilier(true);
+    this.toutAppliquer();
+    return { comptes: d.comptes.length, revendeurs: (d.revendeurs || []).length };
+  }
+
+  // Le contenu à importer : envoyé par le panel, ou le fichier de NOVA déjà
+  // déposé sur ce VPS (/root/nova-export.txt ou /root/nova/users.db).
+  contenuNova(p) {
+    if (p.surLeVps) {
+      const f = nova.lireSurLeVps();
+      if (!f) throw new ErreurCorridor(`Aucun fichier de NOVA sur ce VPS (${nova.SUR_LE_VPS.export} ou ${nova.SUR_LE_VPS.usersDb}).`, 404);
+      return f;
+    }
+    if (!p.contenu) throw new ErreurCorridor('Fichier vide.');
+    return { source: 'fichier envoyé', contenu: p.contenu };
+  }
+
+  // Pourquoi un compte de NOVA ne peut pas venir (ou null s'il peut).
+  refusNova(l) {
+    try {
+      R.nomCompte(l.nom);
+      R.motDePasse(l.motDePasse);
+    } catch (e) {
+      return e.message;
+    }
+    if (this.base.compte(l.nom)) return 'déjà dans CORRIDOR';
+    if (systeme.existeSurLeSysteme(l.nom)) return 'compte du VPS';
+    return null;
+  }
+
+  // La liste des comptes du fichier, pour cocher ceux à importer (sans les
+  // mots de passe).
+  apercuNova(acteur, p) {
+    const { source, contenu } = this.contenuNova(p);
+    const maintenant = Date.now();
+    const comptes = nova.lignes(contenu).map((l) => ({
+      nom: l.nom,
+      expire: l.expire,
+      expire_deja: !!(l.expire && l.expire <= maintenant),
+      appareils: l.appareils,
+      quotaOctets: l.quotaOctets,
+      utilise: l.utilise,
+      refus: this.refusNova(l),
+    }));
+    if (!comptes.length) throw new ErreurCorridor('Aucun compte dans ce fichier.');
+    return { source, comptes };
+  }
+
+  // Fichier de NOVA : seuls les noms de p.noms sont importés (tous si absent).
+  // Les noms gardent leurs majuscules ; data déjà consommée reprise ; mots de
+  // passe donnés à chpasswd en une fois.
+  importerNova(acteur, p) {
+    const { contenu } = this.contenuNova(p);
+    const voulus = Array.isArray(p.noms) ? new Set(p.noms.map(String)) : null;
+    const lignes = nova.lignes(contenu).filter((l) => !voulus || voulus.has(l.nom));
+    if (!lignes.length) throw new ErreurCorridor(voulus ? 'Aucun compte coché.' : 'Fichier vide.');
+    const r = { importes: [], ignores: [], expires: 0, dataReprise: 0 };
+    const revendeur = p.revendeur ? this.revendeurParId(p.revendeur).id : null;
+    const crees = [];
+    for (const l of lignes) {
+      const refus = this.refusNova(l);
+      if (refus) {
+        r.ignores.push(`${l.nom} (${refus})`);
+        continue;
+      }
+      try {
+        // Sans date (champ vide) ou « Never » : sans fin, comme chez NOVA.
+        const expire = l.expire || Date.now() + 3650 * JOUR;
+        const c = {
+          nom: l.nom,
+          motDePasse: l.motDePasse,
+          uuid: crypto.randomUUID(),
+          lien: nouveauLien(),
+          revendeur,
+          cree: Date.now(),
+          expire,
+          appareils: l.appareils,
+          quotaOctets: l.quotaOctets,
+          utilise: l.utilise,
+          protocoles: ['ssh', 'v2ray', 'udp'],
+          bloque: false,
+          test: false,
+          note: 'importé de NOVA',
+        };
+        systeme.creerUtilisateur(c.nom, c.motDePasse, c.expire, { motDePasseApres: true });
+        this.base.ajouterCompte(c);
+        crees.push(c);
+        r.importes.push(c.nom);
+        if (expire <= Date.now()) r.expires += 1;
+        if (c.utilise) r.dataReprise += 1;
+      } catch (e) {
+        r.ignores.push(`${l.nom} (${e.message})`);
+      }
+    }
+    try {
+      systeme.changerMotsDePasse(crees);
+    } catch (e) {
+      r.ignores.push(`mots de passe : ${e.message}`);
+    }
+    this.uids = systeme.utilisateursCorridor();
+    this.ombre = systeme.ombre([...this.uids.keys()]);
+    this.base.noter(this.qui(acteur), 'import_nova', `Import NOVA : ${r.importes.length} compte(s) (${r.expires} déjà expiré(s), data reprise pour ${r.dataReprise}), ${r.ignores.length} ignoré(s)`, revendeur);
+    this.base.sauverMaintenant();
+    this.appliquerEtats();
+    this.planifierSynchro();
+    return r;
+  }
+
+  supprimerOrphelins(acteur) {
+    const liste = this.orphelins.slice();
+    for (const nom of liste) systeme.supprimerUtilisateur(nom, this.uids.get(nom));
+    this.base.noter(this.qui(acteur), 'orphelins', `${liste.length} compte(s) Linux orphelin(s) supprimé(s)`);
+    this.reconcilier();
+    return { supprimes: liste };
+  }
+
+  // --- Aiguillage des demandes ----------------------------------------------
+
+  async traiter(demande, depuisPanel) {
+    const { action, params = {} } = demande;
+    if (action === 'connexion') {
+      if (!depuisPanel) throw new ErreurCorridor('Inutile depuis le terminal.');
+      return this.connexion({ ...params, ip: demande.ip });
+    }
+    // Page publique du client : son état, et ses alertes sur son téléphone.
+    if (action === 'suivi') return this.suivi(params);
+    if (action === 'suivi.abonner') return this.abonner(params);
+    if (action === 'suivi.desabonner') return this.desabonner(params);
+    const acteur = depuisPanel ? this.verifierJeton(demande.jeton) : { role: 'root', id: 0, nom: 'root' };
+    const def = ACTIONS[action];
+    if (!def) throw new ErreurCorridor(`Action inconnue : ${action}`, 404);
+    if (def.role === 'admin' && acteur.role === 'revendeur') throw new ErreurCorridor('Réservé à l\'administrateur.', 403);
+    if (def.role === 'root' && acteur.role !== 'root') throw new ErreurCorridor('Seulement depuis le terminal du VPS.', 403);
+    const resultat = await def.f.call(this, acteur, params);
+    if (this.base.sale) this.base.sauverMaintenant();
+    return resultat;
+  }
+
+  ecouter() {
+    const servir = (chemin, depuisPanel) => {
+      if (process.platform !== 'win32') {
+        try { fs.unlinkSync(chemin); } catch { /* absent */ }
+        assurerDossier(path.dirname(chemin), 0o750);
+      }
+      const serveur = net.createServer((s) => {
+        let tampon = '';
+        s.setEncoding('utf8');
+        s.setTimeout(30000, () => s.destroy());
+        s.on('error', () => {});
+        s.on('data', async (d) => {
+          tampon += d;
+          if (tampon.length > 32 * 1024 * 1024) return s.destroy();
+          const fin = tampon.indexOf('\n');
+          if (fin < 0) return;
+          const ligne = tampon.slice(0, fin);
+          tampon = '';
+          let reponse;
+          try {
+            const demande = JSON.parse(ligne);
+            reponse = { ok: true, resultat: await this.traiter(demande, depuisPanel) };
+          } catch (e) {
+            if (!(e instanceof ErreurCorridor)) journal.erreur(e.stack || e.message);
+            reponse = { ok: false, code: e.code || 500, erreur: e instanceof ErreurCorridor ? e.message : `Erreur interne : ${e.message}` };
+          }
+          s.end(`${JSON.stringify(reponse)}\n`);
+        });
+      });
+      serveur.listen(chemin, () => {
+        if (SIMULATION || process.platform === 'win32') return;
+        if (depuisPanel) {
+          const gid = gidDe('corridor-web');
+          fs.chownSync(chemin, 0, gid);
+          fs.chmodSync(chemin, 0o660);
+          fs.chownSync(path.dirname(chemin), 0, gid);
+          fs.chmodSync(path.dirname(chemin), 0o750);
+        } else {
+          fs.chmodSync(chemin, 0o600);
+        }
+      });
+      serveur.on('error', (e) => {
+        journal.erreur(`socket ${chemin} :`, e.message);
+        process.exit(1);
+      });
+    };
+    servir(CHEMINS.socketAgent, false);
+    servir(CHEMINS.socketPanel, true);
+  }
+}
+
+function gidDe(groupe) {
+  for (const l of fs.readFileSync('/etc/group', 'utf8').split('\n')) {
+    const c = l.split(':');
+    if (c[0] === groupe) return Number(c[2]);
+  }
+  return 0;
+}
+
+// Les actions permises, et qui peut les demander. « tous » : administrateur
+// ou revendeur (un revendeur ne voit que ses comptes).
+const ACTIONS = {
+  profil: { role: 'tous', f(a) { return this.profil(a); } },
+  'moi.motDePasse': { role: 'tous', f(a, p) { return this.changerMonMotDePasse(a, p); } },
+  tableau: { role: 'tous', f(a) { return this.tableau(a); } },
+  'comptes.liste': { role: 'tous', f(a) { return this.listeComptes(a); } },
+  'comptes.creer': { role: 'tous', f(a, p) { return this.creerCompte(a, p, false); } },
+  'comptes.test': { role: 'tous', f(a, p) { return this.creerCompte(a, p, true); } },
+  'comptes.multiples': { role: 'tous', f(a, p) { return this.creerMultiples(a, p); } },
+  'comptes.modifier': { role: 'tous', f(a, p) { return this.modifierCompte(a, p); } },
+  'comptes.prolonger': { role: 'tous', f(a, p) { return this.prolongerCompte(a, p); } },
+  'comptes.bloquer': { role: 'tous', f(a, p) { return this.bloquerCompte(a, p); } },
+  'comptes.zero': { role: 'admin', f(a, p) { return this.remettreAZero(a, p); } },
+  'comptes.supprimer': { role: 'tous', f(a, p) { return this.supprimerComptes(a, p); } },
+  'comptes.supprimerExpires': { role: 'tous', f(a) { return this.supprimerExpires(a); } },
+  'comptes.fiche': { role: 'tous', f(a, p) { return this.ficheCompte(a, p); } },
+  'comptes.nouveauLien': { role: 'tous', f(a, p) { return this.remplacerLien(a, p); } },
+  'comptes.alerteTest': { role: 'tous', f(a, p) { return this.alerteTest(a, p); } },
+  'robots.liste': { role: 'admin', f() { return { bannis: this.robots.liste() }; } },
+  'robots.debloquer': {
+    role: 'admin',
+    f(a, p) {
+      const ok = this.robots.debloquer(String(p.ip || ''), `débloquée par ${this.qui(a)}`);
+      if (!ok) throw new ErreurCorridor('Cette adresse n\'est pas bloquée.', 404);
+      return { bannis: this.robots.liste() };
+    },
+  },
+  'revendeurs.liste': { role: 'admin', f() { return this.listeRevendeurs(); } },
+  'revendeurs.creer': { role: 'admin', f(a, p) { return this.creerRevendeur(a, p); } },
+  'revendeurs.modifier': { role: 'admin', f(a, p) { return this.modifierRevendeur(a, p); } },
+  'revendeurs.prolonger': { role: 'admin', f(a, p) { return this.prolongerRevendeur(a, p); } },
+  'revendeurs.bloquer': { role: 'admin', f(a, p) { return this.bloquerRevendeur(a, p); } },
+  'revendeurs.supprimer': { role: 'admin', f(a, p) { return this.supprimerRevendeur(a, p); } },
+  'admins.liste': { role: 'admin', f() { return this.listeAdmins(); } },
+  'admins.creer': { role: 'admin', f(a, p) { return this.creerAdmin(a, p); } },
+  'admins.supprimer': { role: 'admin', f(a, p) { return this.supprimerAdmin(a, p); } },
+  'admins.motDePasse': { role: 'root', f(a, p) { return this.motDePasseAdmin(a, p); } },
+  'reglages.lire': { role: 'admin', f() { return this.lireReglages(); } },
+  'reglages.modifier': { role: 'admin', f(a, p) { return this.modifierReglages(a, p); } },
+  'certificat.obtenir': { role: 'admin', f(a) { return this.obtenirCertificat(a); } },
+  'certificat.installer': { role: 'root', f() { return this.installerCertificat(); } },
+  'modules.installer': { role: 'admin', f(a, p) { return this.installerModule(a, p); } },
+  'services.etat': { role: 'admin', f() { return { services: this.etatServices() }; } },
+  'services.redemarrer': { role: 'admin', f(a, p) { return this.redemarrerService(a, p); } },
+  journal: { role: 'tous', f(a, p) { return this.lireJournal(a, p); } },
+  'sauvegarde.exporter': { role: 'admin', f(a) { return this.exporter(a); } },
+  'sauvegarde.importer': { role: 'admin', f(a, p) { return this.importer(a, p); } },
+  'import.nova': { role: 'admin', f(a, p) { return this.importerNova(a, p); } },
+  'import.nova.apercu': { role: 'admin', f(a, p) { return this.apercuNova(a, p); } },
+  'orphelins.supprimer': { role: 'admin', f(a) { return this.supprimerOrphelins(a); } },
+  appliquer: { role: 'root', f() { return { erreurs: this.toutAppliquer() }; } },
+};
+
+module.exports = { Agent, ACTIONS };

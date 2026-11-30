@@ -1,0 +1,1426 @@
+'use strict';
+// CORRIDOR : interface du panel web (administrateur et revendeurs).
+// Sans bibliothèque : tout est ici. Le français est la langue du code ;
+// t('…') donne l'anglais quand il est choisi.
+
+(() => {
+  // --- Langue ---------------------------------------------------------------
+  const EN = {
+    'Tableau de bord': 'Dashboard', Comptes: 'Accounts', Revendeurs: 'Resellers', Serveur: 'Server', Journal: 'Activity',
+    'Mon compte': 'My account', Déconnexion: 'Log out', Connexion: 'Sign in', 'Nom d\'utilisateur': 'Username',
+    'Mot de passe': 'Password', 'Se connecter': 'Sign in', 'Espace administrateur et revendeurs': 'Admin and reseller area',
+    Administrateur: 'Administrator', Revendeur: 'Reseller', 'Comptes actifs': 'Active accounts', 'En ligne': 'Online',
+    'Expirent sous 3 jours': 'Expiring within 3 days', 'Data consommée': 'Data used', Processeur: 'CPU', Mémoire: 'Memory',
+    Disque: 'Disk', Trafic: 'Traffic', Services: 'Services', 'Activité récente': 'Recent activity', Reçu: 'Received', Envoyé: 'Sent',
+    'Nouveau compte': 'New account', Test: 'Trial', 'Plusieurs comptes': 'Bulk accounts', 'Exporter (CSV)': 'Export (CSV)',
+    'Supprimer les expirés': 'Delete expired', Rechercher: 'Search', Tous: 'All', Actifs: 'Active', Expirés: 'Expired',
+    Bloqués: 'Blocked', Tests: 'Trials', Compte: 'Account', État: 'Status', Fin: 'Expires', Appareils: 'Devices', Data: 'Data',
+    Protocoles: 'Protocols', Fiche: 'Details', Prolonger: 'Extend', Modifier: 'Edit', Bloquer: 'Block', Débloquer: 'Unblock',
+    Supprimer: 'Delete', Annuler: 'Cancel', Enregistrer: 'Save', Créer: 'Create', Fermer: 'Close', 'Copier tout': 'Copy all',
+    Copié: 'Copied', illimitée: 'unlimited', illimité: 'unlimited', jamais: 'never', 'Durée (jours)': 'Duration (days)',
+    'Durée (heures)': 'Duration (hours)', 'Data (Go)': 'Data (GB)', 'vide ou 0 : illimitée': 'empty or 0: unlimited',
+    Note: 'Note', 'Nom (vide : automatique)': 'Name (empty: automatic)', 'Mot de passe (vide : automatique)': 'Password (empty: automatic)',
+    Générer: 'Generate', 'Aucun compte': 'No account', 'Nouveau revendeur': 'New reseller', 'Comptes au plus': 'Max accounts',
+    'Appareils au plus (tous comptes)': 'Max devices (all accounts)', 'Data à répartir (Go)': 'Data to share (GB)',
+    'Validité (jours, 0 : sans fin)': 'Validity (days, 0: no end)', 'Durée maximale d\'un compte (jours)': 'Max account duration (days)',
+    'Peut créer des tests': 'Can create trials', Général: 'General', 'Ports et réponse': 'Ports and response', Modules: 'Modules',
+    'Bannière SSH': 'SSH banner', Sécurité: 'Security', Maintenance: 'Maintenance', 'Nom affiché': 'Display name', Contact: 'Contact',
+    'Message de la fiche': 'Card message', 'Nom de domaine': 'Domain name', 'Adresse e-mail (Let\'s Encrypt)': 'E-mail (Let\'s Encrypt)',
+    Certificat: 'Certificate', 'Obtenir un certificat Let\'s Encrypt': 'Get a Let\'s Encrypt certificate', Installer: 'Install',
+    Installé: 'Installed', 'Non installé': 'Not installed', Sauvegarde: 'Backup', 'Télécharger la sauvegarde': 'Download backup',
+    'Restaurer une sauvegarde': 'Restore a backup', 'Importer NOVA XTUNNEL (users.db)': 'Import NOVA XTUNNEL (users.db)',
+    Administrateurs: 'Administrators', 'Changer le mot de passe': 'Change password', 'Mot de passe actuel': 'Current password',
+    'Nouveau mot de passe': 'New password', Langue: 'Language', Thème: 'Theme', Automatique: 'Automatic', Clair: 'Light', Sombre: 'Dark',
+    Redémarrer: 'Restart', actif: 'active', 'Mes limites': 'My limits', 'Fin de mon compte revendeur': 'My reseller account expires',
+    Rechercher_journal: 'Search activity', 'Réglages enregistrés.': 'Settings saved.', 'Jours à ajouter': 'Days to add',
+    Autre: 'Other', 'Compte créé.': 'Account created.', 'Compte modifié.': 'Account updated.', 'Compte(s) supprimé(s).': 'Account(s) deleted.',
+    Partager: 'Share', 'Liens V2Ray': 'V2Ray links', 'Texte complet': 'Full text', sélectionné: 'selected', 'Tout désélectionner': 'Clear selection',
+    Préfixe: 'Prefix', 'Nombre de comptes': 'Number of accounts', 'Même mot de passe pour tous (vide : un par compte)': 'Same password for all (empty: one per account)',
+    'Date de fin': 'End date', 'Confier au revendeur': 'Assign to reseller', '— Administrateur —': '— Administrator —',
+    'Réponse aux payloads': 'Payload response', 'Texte de la réponse': 'Response text', 'Ports HTTP (payload, WebSocket)': 'HTTP ports (payload, WebSocket)',
+    'Ports SSL/TLS': 'SSL/TLS ports', 'Port du panel': 'Panel port', 'Port SSH': 'SSH port', 'Port UDPGW': 'UDPGW port',
+    'Anti-torrent': 'Anti-torrent', 'Sites refusés aux tunnels (un par ligne)': 'Sites blocked for tunnels (one per line)',
+    'Durée maximale d\'un test (heures)': 'Max trial duration (hours)', 'Supprimer les tests à la fin': 'Delete trials when they end',
+    'Supprimer les comptes expirés après (jours, 0 : jamais)': 'Delete expired accounts after (days, 0: never)',
+    'Redémarrage automatique du VPS (HH:MM, vide : jamais)': 'Automatic VPS reboot (HH:MM, empty: never)', Aperçu: 'Preview',
+    Mode: 'Mode', Aucune: 'None', 'La même pour tous': 'Same for everyone', 'État du compte (dynamique)': 'Account status (dynamic)',
+  };
+  let langue = lireLocal('corridor.langue') || 'fr';
+  const t = (s) => (langue === 'en' && EN[s]) || s;
+
+  function lireLocal(k) {
+    try { return localStorage.getItem(k); } catch { return null; }
+  }
+  function ecrireLocal(k, v) {
+    try { localStorage.setItem(k, v); } catch { /* navigation privée */ }
+  }
+
+  // --- Outils ---------------------------------------------------------------
+  const $ = (s, el = document) => el.querySelector(s);
+  const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+  const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const GO = 1024 ** 3;
+  const JOUR = 86400000;
+
+  function fmtOctets(o) {
+    let v = Number(o) || 0;
+    const u = langue === 'en' ? ['B', 'KB', 'MB', 'GB', 'TB'] : ['o', 'Ko', 'Mo', 'Go', 'To'];
+    let i = 0;
+    while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
+    return `${i === 0 ? Math.round(v) : v < 10 ? v.toFixed(2) : v < 100 ? v.toFixed(1) : Math.round(v)} ${u[i]}`;
+  }
+  function fmtDebit(o) { return `${fmtOctets(o)}/s`; }
+  function fmtDate(ms, heure = true) {
+    if (!ms) return t('jamais');
+    const d = new Date(ms);
+    const z = (n) => String(n).padStart(2, '0');
+    return `${z(d.getDate())}/${z(d.getMonth() + 1)}/${d.getFullYear()}${heure ? ` ${z(d.getHours())}:${z(d.getMinutes())}` : ''}`;
+  }
+  function reste(ms) {
+    if (!ms) return '∞';
+    const d = ms - Date.now();
+    if (d <= 0) return langue === 'en' ? 'expired' : 'expiré';
+    const j = Math.floor(d / JOUR);
+    const h = Math.floor((d % JOUR) / 3600000);
+    if (j > 0) return langue === 'en' ? `${j}d ${h}h` : `${j} j ${h} h`;
+    const m = Math.floor((d % 3600000) / 60000);
+    return `${h} h ${m} min`;
+  }
+  function ilYa(ms) {
+    const s = Math.max(0, Math.round((Date.now() - ms) / 1000));
+    if (s < 60) return langue === 'en' ? 'just now' : 'à l\'instant';
+    if (s < 3600) return langue === 'en' ? `${Math.floor(s / 60)} min ago` : `il y a ${Math.floor(s / 60)} min`;
+    if (s < 86400) return langue === 'en' ? `${Math.floor(s / 3600)} h ago` : `il y a ${Math.floor(s / 3600)} h`;
+    return fmtDate(ms);
+  }
+  function fmtDuree(s) {
+    const j = Math.floor(s / 86400);
+    const h = Math.floor((s % 86400) / 3600);
+    return j ? `${j} j ${h} h` : `${h} h ${Math.floor((s % 3600) / 60)} min`;
+  }
+  function pourcent(a, b) { return b ? Math.max(0, Math.min(100, Math.round((a / b) * 100))) : 0; }
+  function largeurs(el) {
+    for (const b of $$('[data-w]', el)) b.style.width = `${b.dataset.w}%`;
+  }
+  function motDePasse(n = 8) {
+    const a = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    const v = new Uint32Array(n);
+    crypto.getRandomValues(v);
+    return [...v].map((x) => a[x % a.length]).join('');
+  }
+  function telecharger(nom, contenu, type = 'application/json') {
+    const url = URL.createObjectURL(new Blob([contenu], { type }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = nom;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  }
+  async function copier(texte) {
+    try {
+      await navigator.clipboard.writeText(texte);
+    } catch {
+      const z = document.createElement('textarea');
+      z.value = texte;
+      document.body.appendChild(z);
+      z.select();
+      document.execCommand('copy');
+      z.remove();
+    }
+    toast(t('Copié'));
+  }
+  function lireFichier(f) {
+    return new Promise((ok, ko) => {
+      const r = new FileReader();
+      r.onload = () => ok(r.result);
+      r.onerror = () => ko(new Error('Lecture impossible'));
+      r.readAsText(f);
+    });
+  }
+
+  // --- Icônes ---------------------------------------------------------------
+  const P = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+  const I = {
+    tableau: P('<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>'),
+    comptes: P('<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>'),
+    revendeurs: P('<path d="M3 9l1.5-5h15L21 9"/><path d="M4 9v11h16V9"/><path d="M3 9h18M9 20v-6h6v6"/>'),
+    serveur: P('<rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/>'),
+    journal: P('<path d="M12 8v4l3 2"/><circle cx="12" cy="12" r="9"/>'),
+    moi: P('<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>'),
+    plus: P('<path d="M12 5v14M5 12h14"/>'),
+    test: P('<path d="M10 2h4M12 14l3-3"/><circle cx="12" cy="14" r="8"/>'),
+    groupe: P('<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M17.5 14v7M14 17.5h7"/>'),
+    export: P('<path d="M12 3v12M7 10l5 5 5-5"/><path d="M5 21h14"/>'),
+    oeil: P('<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>'),
+    stylo: P('<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z"/>'),
+    cadenas: P('<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>'),
+    ouvert: P('<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.5-2"/>'),
+    poubelle: P('<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/>'),
+    horloge: P('<circle cx="12" cy="12" r="9"/><path d="M12 7v5h4"/>'),
+    copie: P('<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/>'),
+    loupe: P('<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/>'),
+    x: P('<path d="M18 6L6 18M6 6l12 12"/>'),
+    sortie: P('<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>'),
+    signal: P('<path d="M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0M12 19.5h.01M1.5 9a15 15 0 0 1 21 0"/>'),
+    alerte: P('<path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/>'),
+    data: P('<path d="M3 12h4l3 8 4-16 3 8h4"/>'),
+    relance: P('<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>'),
+    whatsapp: P('<path d="M3 21l1.6-4.7A8.5 8.5 0 1 1 8 19.6z"/><path d="M9 9.5c0 3 2.5 5.5 5.5 5.5l1.5-1.5-2-1-1 1c-1-.5-2-1.5-2.5-2.5l1-1-1-2z"/>'),
+    telegram: P('<path d="M21 4L3 11l6 2 2 6 3-4 5 4z"/><path d="M9 13l12-9"/>'),
+    lune: P('<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>'),
+  };
+  let nLogo = 0;
+  const logo = () => { nLogo += 1; return `<svg viewBox="0 0 64 64"><defs><linearGradient id="lg${nLogo}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#22d3ee"/><stop offset="1" stop-color="#8b7bff"/></linearGradient></defs><rect width="64" height="64" rx="16" fill="#0c1222"/><path d="M44 20.5A16 16 0 1 0 44 43.5" fill="none" stroke="url(#lg${nLogo})" stroke-width="7" stroke-linecap="round"/><path d="M22 32h22m-6-6 6 6-6 6" fill="none" stroke="#e8ecf6" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`; };
+
+  // --- État -----------------------------------------------------------------
+  const S = {
+    profil: null,
+    page: 'tableau',
+    comptes: [],
+    revendeurs: [],
+    filtre: 'tous',
+    recherche: '',
+    filtreRevendeur: null,
+    selection: new Set(),
+    minuteries: [],
+    reglages: null,
+    onglet: 'general',
+  };
+  const admin = () => S.profil && S.profil.role !== 'revendeur';
+
+  // --- API ------------------------------------------------------------------
+  async function api(action, params = {}) {
+    let r;
+    try {
+      r = await fetch(`/api/${action}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Corridor': '1' },
+        body: JSON.stringify(params),
+        credentials: 'same-origin',
+      });
+    } catch {
+      throw new Error(langue === 'en' ? 'Server unreachable.' : 'Serveur injoignable.');
+    }
+    let j = {};
+    try { j = await r.json(); } catch { /* vide */ }
+    if (r.status === 401 && action !== 'connexion') {
+      const avait = !!S.profil;
+      S.profil = null;
+      arreterMinuteries();
+      afficherConnexion(avait ? j.erreur : null);
+      throw new Error(j.erreur || 'Session expirée');
+    }
+    if (!r.ok) throw new Error(j.erreur || `Erreur ${r.status}`);
+    return j;
+  }
+
+  // Lance une action, affiche l'erreur s'il y en a une.
+  async function essayer(f, bouton) {
+    const avant = bouton ? bouton.innerHTML : null;
+    if (bouton) {
+      bouton.disabled = true;
+      bouton.innerHTML = '<span class="chargement"></span>';
+    }
+    try {
+      return await f();
+    } catch (e) {
+      toast(e.message, 'ko');
+      return undefined;
+    } finally {
+      if (bouton && bouton.isConnected) {
+        bouton.disabled = false;
+        bouton.innerHTML = avant;
+      }
+    }
+  }
+
+  function toast(message, type = 'ok') {
+    const el = document.createElement('div');
+    el.className = `toast ${type}`;
+    el.textContent = message;
+    $('#toasts').appendChild(el);
+    setTimeout(() => el.remove(), type === 'ko' ? 7000 : 3500);
+  }
+
+  // --- Fenêtres -------------------------------------------------------------
+  function fenetre({ titre, corps, pied = '', large = false }) {
+    const v = document.createElement('div');
+    v.className = 'voile';
+    v.innerHTML = `<div class="fenetre ${large ? 'large' : ''}" role="dialog" aria-modal="true">
+      <div class="fenetre-tete"><h3>${titre}</h3><button class="btn fantome icone" data-fermer aria-label="${t('Fermer')}">${I.x}</button></div>
+      <div class="fenetre-corps">${corps}</div>
+      ${pied ? `<div class="fenetre-pied">${pied}</div>` : ''}
+    </div>`;
+    const fermer = () => {
+      v.remove();
+      document.removeEventListener('keydown', touche);
+    };
+    const touche = (e) => { if (e.key === 'Escape') fermer(); };
+    v.addEventListener('mousedown', (e) => { if (e.target === v) fermer(); });
+    v.addEventListener('click', (e) => { if (e.target.closest('[data-fermer]')) fermer(); });
+    document.addEventListener('keydown', touche);
+    document.body.appendChild(v);
+    largeurs(v);
+    const premier = $('input:not([type=hidden]):not([type=checkbox]), select, textarea', v);
+    if (premier) setTimeout(() => premier.focus(), 30);
+    v.fermer = fermer;
+    return v;
+  }
+
+  function confirmer(message, { bouton = t('Supprimer'), danger = true } = {}) {
+    return new Promise((ok) => {
+      const f = fenetre({
+        titre: langue === 'en' ? 'Confirm' : 'Confirmer',
+        corps: `<p>${message}</p>`,
+        pied: `<button class="btn" data-fermer>${t('Annuler')}</button><button class="btn ${danger ? 'danger' : 'primaire'}" data-oui>${bouton}</button>`,
+      });
+      let repondu = false;
+      $('[data-oui]', f).addEventListener('click', () => { repondu = true; f.fermer(); ok(true); });
+      const obs = new MutationObserver(() => { if (!f.isConnected) { obs.disconnect(); if (!repondu) ok(false); } });
+      obs.observe(document.body, { childList: true });
+    });
+  }
+
+  function valeurs(form) {
+    const d = {};
+    for (const el of $$('[name]', form)) {
+      if (el.type === 'checkbox') {
+        if (el.dataset.liste !== undefined) {
+          d[el.name] = d[el.name] || [];
+          if (el.checked) d[el.name].push(el.value);
+        } else d[el.name] = el.checked;
+      } else d[el.name] = el.value.trim();
+    }
+    return d;
+  }
+
+  // --- Connexion ------------------------------------------------------------
+  function afficherConnexion(message) {
+    $('#app').innerHTML = `<div class="connexion"><form class="connexion-carte" id="form-connexion" autocomplete="on">
+      <div class="logo">${logo()}<div>CORRIDOR<small>${t('Espace administrateur et revendeurs')}</small></div></div>
+      <h1>${t('Connexion')}</h1>
+      <p>${langue === 'en' ? 'Manage your SSH, V2Ray and UDP accounts.' : 'Gérez vos comptes SSH, V2Ray et UDP.'}</p>
+      ${message ? `<div class="encart attention">${esc(message)}</div>` : ''}
+      <div class="champ"><label for="c-nom">${t('Nom d\'utilisateur')}</label><input class="entree" id="c-nom" name="nom" autocomplete="username" required autocapitalize="none" spellcheck="false"></div>
+      <div class="champ"><label for="c-mdp">${t('Mot de passe')}</label><input class="entree" id="c-mdp" name="motDePasse" type="password" autocomplete="current-password" required></div>
+      <button class="btn primaire large" type="submit">${t('Se connecter')}</button>
+      <div class="connexion-pied"><span>CORRIDOR</span><span><a href="#" data-langue="fr">FR</a> · <a href="#" data-langue="en">EN</a></span></div>
+    </form></div>`;
+    $('#c-nom').focus();
+    $('#form-connexion').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const b = $('button[type=submit]', e.target);
+      const d = valeurs(e.target);
+      const r = await essayer(() => api('connexion', d), b);
+      if (r) demarrer();
+    });
+  }
+
+  // --- Coquille -------------------------------------------------------------
+  function pages() {
+    const p = [
+      ['tableau', t('Tableau de bord'), I.tableau],
+      ['comptes', t('Comptes'), I.comptes],
+    ];
+    if (admin()) p.push(['revendeurs', t('Revendeurs'), I.revendeurs], ['serveur', t('Serveur'), I.serveur]);
+    p.push(['journal', t('Journal'), I.journal], ['moi', t('Mon compte'), I.moi]);
+    return p;
+  }
+
+  function afficherCoquille() {
+    const p = S.profil;
+    const nav = pages().map(([id, nom, ic]) => `<button class="nav-lien" data-page="${id}">${ic}<span>${nom}</span></button>`).join('');
+    const navMobile = pages().filter(([id]) => id !== 'journal').map(([id, nom, ic]) => `<button class="nav-lien" data-page="${id}">${ic}<span>${nom.split(' ')[0]}</span></button>`).join('');
+    $('#app').innerHTML = `<div class="coquille">
+      <aside class="cote">
+        <div class="logo">${logo()}<div>${esc(p.marque.nom)}<small>Panel ${esc(p.version)}${p.simulation ? ' · simulation' : ''}</small></div></div>
+        <div class="nav-titre">${langue === 'en' ? 'Menu' : 'Menu'}</div>
+        ${nav}
+        <div class="cote-pied">
+          <div class="qui"><div class="avatar">${esc(p.nom.slice(0, 2).toUpperCase())}</div><div><b>${esc(p.nom)}</b><span>${p.role === 'revendeur' ? t('Revendeur') : t('Administrateur')}</span></div></div>
+          <button class="nav-lien" data-action="deconnexion">${I.sortie}<span>${t('Déconnexion')}</span></button>
+        </div>
+      </aside>
+      <div>
+        <div class="mobile-haut"><div class="logo">${logo()}<div>${esc(p.marque.nom)}</div></div><button class="btn fantome icone" data-action="deconnexion" aria-label="${t('Déconnexion')}">${I.sortie}</button></div>
+        <main class="principal" id="contenu"></main>
+      </div>
+      <nav class="mobile-nav">${navMobile}</nav>
+    </div>`;
+  }
+
+  function arreterMinuteries() {
+    for (const m of S.minuteries) clearInterval(m);
+    S.minuteries = [];
+  }
+
+  function aller(page) {
+    if (!pages().some(([id]) => id === page)) page = 'tableau';
+    S.page = page;
+    if (location.hash !== `#/${page}`) history.replaceState(null, '', `#/${page}`);
+    arreterMinuteries();
+    for (const b of $$('[data-page]')) b.classList.toggle('actif', b.dataset.page === page);
+    const c = $('#contenu');
+    c.innerHTML = '<div class="vide"><span class="chargement"></span></div>';
+    window.scrollTo(0, 0);
+    ({ tableau: pageTableau, comptes: pageComptes, revendeurs: pageRevendeurs, serveur: pageServeur, journal: pageJournal, moi: pageMoi })[page]();
+  }
+
+  function entete(titre, sous, actions = '') {
+    return `<div class="haut"><div><h2>${titre}</h2>${sous ? `<p>${sous}</p>` : ''}</div><div class="haut-actions">${actions}</div></div>`;
+  }
+
+  // --- Tableau de bord ------------------------------------------------------
+  function jauge(valeur, libelle, detail) {
+    const r = 38;
+    const tour = 2 * Math.PI * r;
+    const couleur = valeur > 85 ? 'var(--rouge)' : valeur > 65 ? 'var(--jaune)' : 'var(--accent)';
+    return `<div class="jauge"><svg viewBox="0 0 92 92"><circle cx="46" cy="46" r="${r}" fill="none" stroke="var(--bord)" stroke-width="8"/>
+      <circle cx="46" cy="46" r="${r}" fill="none" stroke="${couleur}" stroke-width="8" stroke-linecap="round" stroke-dasharray="${(tour * valeur) / 100} ${tour}" transform="rotate(-90 46 46)"/>
+      <text x="46" y="51" text-anchor="middle" font-size="17" font-weight="800" fill="var(--texte)">${valeur}%</text></svg>
+      <div class="t">${libelle}</div><div class="v">${detail || ''}</div></div>`;
+  }
+
+  function courbe(mesures) {
+    const L = 600;
+    const H = 120;
+    if (mesures.length < 2) return `<svg class="courbe" viewBox="0 0 ${L} ${H}"></svg>`;
+    const max = Math.max(1024, ...mesures.map((m) => Math.max(m.reseau.rx, m.reseau.tx)));
+    const chemin = (k) => mesures.map((m, i) => `${i ? 'L' : 'M'}${((i / (mesures.length - 1)) * L).toFixed(1)},${(H - 6 - ((m.reseau[k] / max) * (H - 14))).toFixed(1)}`).join(' ');
+    const rx = chemin('rx');
+    return `<svg class="courbe" viewBox="0 0 ${L} ${H}" preserveAspectRatio="none">
+      <defs><linearGradient id="gr" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--accent)" stop-opacity="0.3"/><stop offset="1" stop-color="var(--accent)" stop-opacity="0"/></linearGradient></defs>
+      <path d="${rx} L${L},${H} L0,${H} Z" fill="url(#gr)"/>
+      <path d="${rx}" fill="none" stroke="var(--accent)" stroke-width="2" vector-effect="non-scaling-stroke"/>
+      <path d="${chemin('tx')}" fill="none" stroke="var(--accent-2)" stroke-width="2" stroke-dasharray="5 4" vector-effect="non-scaling-stroke"/>
+    </svg>`;
+  }
+
+  function kpi(libelle, valeur, sous, icone, classe) {
+    return `<div class="carte kpi"><div class="etiquette"><span class="pastille ${classe}">${icone}</span>${libelle}</div><div class="valeur">${valeur}</div><div class="sous">${sous}</div></div>`;
+  }
+
+  function evenements(liste) {
+    if (!liste.length) return `<div class="muet petit">${langue === 'en' ? 'Nothing yet.' : 'Rien pour l\'instant.'}</div>`;
+    return `<div class="activite">${liste.map((j) => `<div class="evt"><div class="quand">${ilYa(j.t)}</div><div><div class="quoi">${esc(j.detail)}</div><div class="par">${esc(j.qui)}</div></div></div>`).join('')}</div>`;
+  }
+
+  function limite(libelle, utilise, max, texteUtilise, texteMax) {
+    if (!max) return `<div class="limite"><div class="limite-tete"><b>${libelle}</b><span>${texteUtilise} · ${t('illimité')}</span></div></div>`;
+    const p = pourcent(utilise, max);
+    return `<div class="limite"><div class="limite-tete"><b>${libelle}</b><span>${texteUtilise} / ${texteMax}</span></div><div class="barre ${p > 85 ? 'chaud' : ''}"><i data-w="${p}"></i></div></div>`;
+  }
+
+  async function pageTableau() {
+    const c = $('#contenu');
+    const dessiner = async () => {
+      const d = await api('tableau').catch((e) => { toast(e.message, 'ko'); return null; });
+      if (!d || S.page !== 'tableau') return;
+      const k = d.comptes;
+      let html = entete(t('Tableau de bord'), admin() ? `${esc(d.systeme.domaine || d.systeme.ip)} · ${esc(d.systeme.nom)}` : `${t('Revendeur')} · ${esc(S.profil.nom)}`,
+        `<button class="btn primaire" data-action="nouveau">${I.plus}${t('Nouveau compte')}</button>`);
+      html += `<div class="kpis">
+        ${kpi(t('Comptes actifs'), k.actifs, `${k.total} ${langue === 'en' ? 'in total' : 'au total'} · ${k.expires} ${langue === 'en' ? 'expired' : 'expiré(s)'}`, I.comptes, 'p-accent')}
+        ${kpi(t('En ligne'), k.enLigne, `${k.connexions} ${langue === 'en' ? 'connection(s)' : 'connexion(s)'}`, I.signal, 'p-vert')}
+        ${kpi(t('Expirent sous 3 jours'), k.bientot, `${k.tests} ${langue === 'en' ? 'trial(s)' : 'test(s)'}`, I.horloge, 'p-jaune')}
+        ${kpi(t('Data consommée'), fmtOctets(k.data), langue === 'en' ? 'all accounts' : 'tous les comptes', I.data, 'p-violet')}
+      </div>`;
+      if (admin()) {
+        const s = d.systeme;
+        const m = s.mesures[s.mesures.length - 1] || { memoire: {}, reseau: {}, charge: [] };
+        const mem = pourcent(m.memoire.utilise, m.memoire.total);
+        const disque = m.disque ? pourcent(m.disque.total - m.disque.libre, m.disque.total) : 0;
+        html += `<div class="tableau-bord"><div class="pile">
+          <div class="carte"><div class="carte-tete"><h3>${t('Serveur')}</h3><span class="muet petit">${langue === 'en' ? 'Up' : 'En marche'} ${fmtDuree(m.enMarche || 0)} · ${langue === 'en' ? 'load' : 'charge'} ${(m.charge || [])[0] ?? '–'}</span></div>
+            <div class="carte-corps"><div class="jauges">
+              ${jauge(m.cpu || 0, t('Processeur'), `${m.coeurs || '?'} ${langue === 'en' ? 'cores' : 'cœurs'}`)}
+              ${jauge(mem, t('Mémoire'), `${fmtOctets(m.memoire.utilise)} / ${fmtOctets(m.memoire.total)}`)}
+              ${jauge(disque, t('Disque'), m.disque ? `${fmtOctets(m.disque.libre)} ${langue === 'en' ? 'free' : 'libres'}` : '')}
+            </div></div></div>
+          <div class="carte"><div class="carte-tete"><h3>${t('Trafic')} <span class="muet petit">${esc(m.reseau.iface || '')}</span></h3><span class="petit">↓ ${fmtDebit(m.reseau.rx || 0)} · ↑ ${fmtDebit(m.reseau.tx || 0)}</span></div>
+            <div class="carte-corps">${courbe(s.mesures)}<div class="legende"><span><i class="l-rx"></i>${t('Reçu')}</span><span><i class="l-tx"></i>${t('Envoyé')}</span>
+            ${m.reseau.totalRx != null ? `<span class="muet">${langue === 'en' ? 'Since boot' : 'Depuis le démarrage'} : ↓ ${fmtOctets(m.reseau.totalRx)} · ↑ ${fmtOctets(m.reseau.totalTx)}</span>` : ''}</div></div></div>
+        </div><div class="pile">
+          <div class="carte"><div class="carte-tete"><h3>${t('Services')}</h3></div><div class="carte-corps"><div class="services">
+            ${s.services.map((x) => `<div class="service"><span><span class="point ${x.etat === 'active' ? 'ok' : 'ko'}"></span>${esc(x.libelle)}</span>
+              ${x.etat === 'active' ? `<span class="muet petit">${t('actif')}</span>` : `<button class="btn petit" data-action="relancer" data-service="${esc(x.nom)}">${I.relance}${t('Redémarrer')}</button>`}</div>`).join('')}
+          </div>${s.orphelins ? `<div class="encart attention petit">${s.orphelins} ${langue === 'en' ? 'Linux account(s) of the group are missing from the database (locked).' : 'compte(s) Linux du groupe absent(s) de la base (verrouillés).'} <a href="#" data-action="orphelins">${t('Supprimer')}</a></div>` : ''}</div></div>
+          <div class="carte"><div class="carte-tete"><h3>${t('Activité récente')}</h3><a href="#/journal" class="petit">${langue === 'en' ? 'All' : 'Tout voir'}</a></div><div class="carte-corps">${evenements(d.journal)}</div></div>
+        </div></div>`;
+      } else {
+        const r = d.revendeur;
+        html += `<div class="tableau-bord"><div class="carte"><div class="carte-tete"><h3>${t('Mes limites')}</h3><span class="badge b-${r.etat === 'actif' ? 'actif' : 'expire'}">${esc(r.etat)}</span></div><div class="carte-corps">
+          ${limite(t('Comptes'), r.stats.comptes, r.limiteComptes, r.stats.comptes, r.limiteComptes)}
+          ${limite(t('Appareils'), r.stats.appareils, r.limiteAppareils, r.stats.appareils, r.limiteAppareils)}
+          ${limite(t('Data'), r.stats.quotaEngage, r.quotaOctets, fmtOctets(r.stats.quotaEngage), fmtOctets(r.quotaOctets))}
+          <div class="encart">${t('Fin de mon compte revendeur')} : <b>${fmtDate(r.expire)}</b> (${reste(r.expire)})${r.dureeMaxJours ? ` · ${langue === 'en' ? 'max' : 'au plus'} ${r.dureeMaxJours} ${langue === 'en' ? 'days per account' : 'jours par compte'}` : ''}</div>
+          <div class="puces">${r.protocoles.map((x) => `<span class="proto">${esc(x.toUpperCase())}</span>`).join('')}</div>
+        </div></div>
+        <div class="carte"><div class="carte-tete"><h3>${t('Activité récente')}</h3></div><div class="carte-corps">${evenements(d.journal)}</div></div></div>`;
+      }
+      c.innerHTML = html;
+      largeurs(c);
+    };
+    await dessiner();
+    S.minuteries.push(setInterval(dessiner, 5000));
+  }
+
+  // --- Comptes --------------------------------------------------------------
+  const FILTRES = [
+    ['tous', 'Tous', () => true],
+    ['actif', 'Actifs', (c) => c.etat === 'actif'],
+    ['enligne', 'En ligne', (c) => c.enLigne > 0],
+    ['expire', 'Expirés', (c) => c.etat === 'expire'],
+    ['bloque', 'Bloqués', (c) => ['bloque', 'quota', 'revendeur'].includes(c.etat)],
+    ['test', 'Tests', (c) => c.test],
+  ];
+
+  function comptesFiltres() {
+    const f = FILTRES.find((x) => x[0] === S.filtre)[2];
+    const q = S.recherche.toLowerCase();
+    return S.comptes.filter((c) => f(c)
+      && (!S.filtreRevendeur || (c.revendeur && c.revendeur.id === S.filtreRevendeur))
+      && (!q || c.nom.toLowerCase().includes(q) || (c.note || '').toLowerCase().includes(q) || (c.revendeur && c.revendeur.nom.includes(q))));
+  }
+
+  function ligneCompte(c) {
+    const p = c.quotaOctets ? pourcent(c.utilise, c.quotaOctets) : 0;
+    return `<tr data-nom="${esc(c.nom)}">
+      <td class="case"><input type="checkbox" data-choix="${esc(c.nom)}" ${S.selection.has(c.nom) ? 'checked' : ''} aria-label="${esc(c.nom)}"></td>
+      <td data-l="${t('Compte')}"><div class="nom">${esc(c.nom)}${c.test ? `<span class="badge b-test">${t('Test')}</span>` : ''}</div>
+        <div class="petit muet">${[c.revendeur && admin() ? `🏪 ${esc(c.revendeur.nom)}` : '', esc(c.note)].filter(Boolean).join(' · ')}</div></td>
+      <td data-l="${t('État')}"><span class="badge b-${c.etat}">${esc(langue === 'en' ? c.etat : c.libelleEtat)}</span></td>
+      <td data-l="${t('Fin')}"><div>${fmtDate(c.expire)}</div><div class="petit muet">${reste(c.expire)}</div></td>
+      <td data-l="${t('Appareils')}"><span class="${c.enLigne ? 'en-ligne' : 'muet'}">${c.enLigne}</span> / ${c.appareils}</td>
+      <td data-l="${t('Data')}" class="cellule-data"><div class="petit">${fmtOctets(c.utilise)} ${c.quotaOctets ? `/ ${fmtOctets(c.quotaOctets)}` : `<span class="muet">· ${t('illimitée')}</span>`}</div>
+        ${c.quotaOctets ? `<div class="barre ${p > 85 ? 'chaud' : ''}"><i data-w="${p}"></i></div>` : ''}</td>
+      <td data-l="${t('Protocoles')}">${c.protocoles.map((x) => `<span class="proto">${esc(x.toUpperCase())}</span>`).join('')}</td>
+      <td><div class="actions-ligne">
+        <button class="btn petit" data-action="fiche" title="${t('Fiche')}">${I.oeil}<span>${t('Fiche')}</span></button>
+        <button class="btn icone petit fantome" data-action="prolonger" title="${t('Prolonger')}">${I.horloge}</button>
+        <button class="btn icone petit fantome" data-action="modifier" title="${t('Modifier')}">${I.stylo}</button>
+        <button class="btn icone petit fantome" data-action="bloquer" title="${c.bloque ? t('Débloquer') : t('Bloquer')}">${c.bloque ? I.ouvert : I.cadenas}</button>
+        <button class="btn icone petit fantome" data-action="supprimer" title="${t('Supprimer')}">${I.poubelle}</button>
+      </div></td></tr>`;
+  }
+
+  function dessinerListe() {
+    const zone = $('#zone-comptes');
+    if (!zone) return;
+    const liste = comptesFiltres();
+    for (const [id, , f] of FILTRES) {
+      const b = $(`[data-filtre="${id}"] b`);
+      if (b) b.textContent = S.comptes.filter(f).length;
+    }
+    $$('[data-filtre]').forEach((b) => b.classList.toggle('actif', b.dataset.filtre === S.filtre));
+    const sel = [...S.selection].filter((n) => S.comptes.some((c) => c.nom === n));
+    S.selection = new Set(sel);
+    $('#zone-selection').innerHTML = sel.length
+      ? `<div class="selection"><b>${sel.length}</b> ${t('sélectionné')} <button class="btn petit danger" data-action="supprimer-selection">${I.poubelle}${t('Supprimer')}</button><button class="btn petit fantome" data-action="deselectionner">${t('Tout désélectionner')}</button></div>`
+      : '';
+    if (!liste.length) {
+      zone.innerHTML = `<div class="vide">${I.comptes}<div>${t('Aucun compte')}</div></div>`;
+      return;
+    }
+    zone.innerHTML = `<div class="table-enveloppe"><table class="liste cartes"><thead><tr>
+      <th class="case"><input type="checkbox" data-action="tout" aria-label="Tout"></th><th>${t('Compte')}</th><th>${t('État')}</th><th>${t('Fin')}</th><th>${t('Appareils')}</th><th>${t('Data')}</th><th>${t('Protocoles')}</th><th></th>
+    </tr></thead><tbody>${liste.map(ligneCompte).join('')}</tbody></table></div>`;
+    largeurs(zone);
+  }
+
+  async function chargerComptes() {
+    const r = await api('comptes.liste');
+    S.comptes = r.comptes;
+    if (S.page === 'comptes') dessinerListe();
+  }
+
+  async function pageComptes() {
+    const c = $('#contenu');
+    const titreRev = S.filtreRevendeur ? (S.revendeurs.find((r) => r.id === S.filtreRevendeur) || {}).nom : null;
+    c.innerHTML = `${entete(t('Comptes'), titreRev ? `🏪 ${esc(titreRev)} · <a href="#" data-action="tous-revendeurs">${langue === 'en' ? 'show all' : 'voir tout'}</a>` : (langue === 'en' ? 'SSH, V2Ray and UDP accounts' : 'Comptes SSH, V2Ray et UDP'),
+      `<button class="btn primaire" data-action="nouveau">${I.plus}${t('Nouveau compte')}</button>
+       <button class="btn" data-action="test">${I.test}${t('Test')}</button>
+       <button class="btn" data-action="multiples">${I.groupe}${t('Plusieurs comptes')}</button>`)}
+      <div class="barre-outils">
+        <div class="recherche">${I.loupe}<input class="entree" id="recherche" placeholder="${t('Rechercher')}…" value="${esc(S.recherche)}" autocomplete="off"></div>
+        <div class="filtres">${FILTRES.map(([id, nom]) => `<button class="filtre" data-filtre="${id}">${t(nom)} <b>0</b></button>`).join('')}</div>
+        <span class="muet"></span>
+        <button class="btn fantome petit" data-action="csv">${I.export}${t('Exporter (CSV)')}</button>
+        <button class="btn fantome petit" data-action="supprimer-expires">${I.poubelle}${t('Supprimer les expirés')}</button>
+      </div>
+      <div id="zone-selection"></div>
+      <div class="carte" id="zone-comptes"><div class="vide"><span class="chargement"></span></div></div>`;
+    $('#recherche').addEventListener('input', (e) => { S.recherche = e.target.value.trim(); dessinerListe(); });
+    if (admin() && !S.revendeurs.length) api('revendeurs.liste').then((r) => { S.revendeurs = r.revendeurs; }).catch(() => {});
+    await chargerComptes().catch((e) => toast(e.message, 'ko'));
+    S.minuteries.push(setInterval(() => {
+      if (!document.querySelector('.voile')) chargerComptes().catch(() => {});
+    }, 15000));
+  }
+
+  function choixProtocoles(choisis) {
+    const p = S.profil;
+    const noms = { ssh: 'SSH', v2ray: 'V2Ray', udp: 'UDP Custom', zivpn: 'ZiVPN' };
+    const modules = { ssh: true, v2ray: p.modules.v2ray, udp: p.modules.udpCustom, zivpn: p.modules.zivpn };
+    return `<div class="puces">${p.protocolesPermis.map((x) => `<label class="puce-choix"><input type="checkbox" name="protocoles" data-liste value="${x}" ${choisis.includes(x) ? 'checked' : ''}>${noms[x]}${modules[x] ? '' : ` <span class="muet petit">(${langue === 'en' ? 'off' : 'arrêté'})</span>`}</label>`).join('')}</div>`;
+  }
+
+  function choixRevendeur(actuel) {
+    if (!admin() || !S.revendeurs.length) return '';
+    return `<div class="champ"><label>${t('Confier au revendeur')}</label><select class="entree" name="revendeur"><option value="">${t('— Administrateur —')}</option>
+      ${S.revendeurs.map((r) => `<option value="${r.id}" ${actuel === r.id ? 'selected' : ''}>${esc(r.nom)}</option>`).join('')}</select></div>`;
+  }
+
+  function formCompte(mode) {
+    const test = mode === 'test';
+    const defaut = S.profil.protocolesPermis.filter((x) => x === 'ssh' || x === 'v2ray');
+    const f = fenetre({
+      titre: test ? (langue === 'en' ? 'New trial account' : 'Nouveau compte de test') : t('Nouveau compte'),
+      corps: `<form id="form-compte">
+        <div class="grille-2">
+          <div class="champ"><label>${t('Nom (vide : automatique)')}</label><input class="entree" name="nom" autocapitalize="none" spellcheck="false" maxlength="32" placeholder="${test ? 'test1234' : 'paul'}"></div>
+          <div class="champ"><label>${t('Mot de passe')}</label><div class="ligne-champ"><input class="entree mono" name="motDePasse" value="${motDePasse()}" maxlength="64"><button type="button" class="btn icone" data-generer title="${t('Générer')}">${I.relance}</button></div></div>
+        </div>
+        <div class="grille-3">
+          ${test
+    ? `<div class="champ"><label>${t('Durée (heures)')}</label><input class="entree" name="heures" type="number" min="1" max="${S.profil.testsHeuresMax}" value="2"></div>`
+    : `<div class="champ"><label>${t('Durée (jours)')}</label><input class="entree" name="jours" type="number" min="1" max="3650" value="30"></div>`}
+          <div class="champ"><label>${t('Appareils')}</label><input class="entree" name="appareils" type="number" min="1" max="100" value="1"></div>
+          <div class="champ"><label>${t('Data (Go)')}</label><input class="entree" name="quotaGo" type="number" min="0" step="0.5" placeholder="∞"><span class="aide">${t('vide ou 0 : illimitée')}</span></div>
+        </div>
+        ${!test ? '<div class="raccourcis">' + [7, 15, 30, 60, 90].map((j) => `<button type="button" class="btn petit" data-jours="${j}">${j} ${langue === 'en' ? 'd' : 'j'}</button>`).join('') + '</div>' : ''}
+        <div class="champ"><label>${t('Protocoles')}</label>${choixProtocoles(test ? S.profil.protocolesPermis : defaut)}</div>
+        ${choixRevendeur(null)}
+        <div class="champ"><label>${t('Note')}</label><input class="entree" name="note" maxlength="200" placeholder="${langue === 'en' ? 'Phone, customer name…' : 'Téléphone, nom du client…'}"></div>
+      </form>`,
+      pied: `<button class="btn" data-fermer>${t('Annuler')}</button><button class="btn primaire" data-creer>${I.plus}${t('Créer')}</button>`,
+    });
+    $('[data-generer]', f).addEventListener('click', () => { $('[name=motDePasse]', f).value = motDePasse(); });
+    for (const b of $$('[data-jours]', f)) b.addEventListener('click', () => { $('[name=jours]', f).value = b.dataset.jours; });
+    const envoyer = async (e) => {
+      if (e) e.preventDefault();
+      const d = valeurs($('#form-compte', f));
+      const params = { ...d, nom: d.nom || undefined, motDePasse: d.motDePasse || undefined, appareils: Number(d.appareils), revendeur: d.revendeur ? Number(d.revendeur) : undefined };
+      if (test) params.heures = Number(d.heures);
+      else params.jours = Number(d.jours);
+      const r = await essayer(() => api(test ? 'comptes.test' : 'comptes.creer', params), $('[data-creer]', f));
+      if (!r) return;
+      f.fermer();
+      toast(t('Compte créé.'));
+      montrerFiche(r.fiche, r.compte);
+      chargerComptes().catch(() => {});
+    };
+    $('[data-creer]', f).addEventListener('click', envoyer);
+    $('#form-compte', f).addEventListener('submit', envoyer);
+  }
+
+  function formMultiples() {
+    const defaut = S.profil.protocolesPermis.filter((x) => x === 'ssh' || x === 'v2ray');
+    const f = fenetre({
+      titre: t('Plusieurs comptes'),
+      corps: `<form id="form-multi">
+        <div class="grille-2">
+          <div class="champ"><label>${t('Préfixe')}</label><input class="entree" name="prefixe" placeholder="promo" autocapitalize="none" maxlength="21"><span class="aide">promo1, promo2…</span></div>
+          <div class="champ"><label>${t('Nombre de comptes')}</label><input class="entree" name="nombre" type="number" min="1" max="200" value="10"></div>
+        </div>
+        <div class="grille-3">
+          <div class="champ"><label>${t('Durée (jours)')}</label><input class="entree" name="jours" type="number" min="1" value="30"></div>
+          <div class="champ"><label>${t('Appareils')}</label><input class="entree" name="appareils" type="number" min="1" value="1"></div>
+          <div class="champ"><label>${t('Data (Go)')}</label><input class="entree" name="quotaGo" type="number" min="0" step="0.5" placeholder="∞"></div>
+        </div>
+        <div class="champ"><label>${t('Même mot de passe pour tous (vide : un par compte)')}</label><input class="entree mono" name="motDePasse" maxlength="64"></div>
+        <div class="champ"><label>${t('Protocoles')}</label>${choixProtocoles(defaut)}</div>
+        ${choixRevendeur(null)}
+      </form>`,
+      pied: `<button class="btn" data-fermer>${t('Annuler')}</button><button class="btn primaire" data-creer>${t('Créer')}</button>`,
+    });
+    $('[data-creer]', f).addEventListener('click', async () => {
+      const d = valeurs($('#form-multi', f));
+      const r = await essayer(() => api('comptes.multiples', { ...d, nombre: Number(d.nombre), jours: Number(d.jours), appareils: Number(d.appareils), motDePasse: d.motDePasse || undefined, revendeur: d.revendeur ? Number(d.revendeur) : undefined }), $('[data-creer]', f));
+      if (!r) return;
+      f.fermer();
+      for (const e of r.erreurs) toast(e, 'av');
+      const liste = r.crees.map((c) => `${c.nom}  ${c.motDePasse}`).join('\n');
+      const g = fenetre({
+        titre: `${r.crees.length} ${langue === 'en' ? 'account(s) created' : 'compte(s) créé(s)'}`,
+        large: true,
+        corps: `<pre class="fiche">${esc(liste)}</pre>`,
+        pied: `<button class="btn" data-copier-liste>${I.copie}${langue === 'en' ? 'Copy list' : 'Copier la liste'}</button><button class="btn" data-copier-fiches>${I.copie}${langue === 'en' ? 'Copy all cards' : 'Copier toutes les fiches'}</button><button class="btn primaire" data-fermer>${t('Fermer')}</button>`,
+      });
+      $('[data-copier-liste]', g).addEventListener('click', () => copier(liste));
+      $('[data-copier-fiches]', g).addEventListener('click', () => copier(r.texte));
+      chargerComptes().catch(() => {});
+    });
+  }
+
+  function montrerFiche(fiche, compte) {
+    const sections = fiche.sections.map((s) => `<div class="fiche-section"><h4>${esc(s.titre)}</h4>
+      ${s.lignes.map(([a, b]) => `<div class="kv"><span>${esc(a)}</span><code>${esc(b)}</code><button class="btn icone petit fantome" data-copie="${esc(b)}" title="Copier">${I.copie}</button></div>`).join('')}</div>`).join('');
+    const liens = fiche.liens.length ? `<div class="fiche-section"><h4>${t('Liens V2Ray')}</h4>${fiche.liens.map((l) => `<div class="lien-v2ray"><div><b>${esc(l.type)}${l.cdn ? ' · CDN' : ''} · ${l.tls ? 'TLS' : (langue === 'en' ? 'no TLS' : 'sans TLS')} · ${l.port}</b><code>${esc(l.url)}</code></div><button class="btn petit" data-copie="${esc(l.url)}">${I.copie}</button></div>`).join('')}</div>` : '';
+    const suivi = fiche.suivi ? `<div class="fiche-section"><h4>${langue === 'en' ? 'Customer tracking link' : 'Lien de suivi du client'}</h4>
+      <p class="petit muet">${langue === 'en' ? 'Your customer opens it without logging in: status, end date, data used and left, devices.' : 'Le client l\'ouvre sans se connecter : état, date de fin, data utilisée et restante, appareils.'}</p>
+      <div class="lien-v2ray"><div><b>📊 ${langue === 'en' ? 'Tracking' : 'Suivi'}</b><code>${esc(fiche.suivi)}</code></div>
+      <div class="puces"><button class="btn petit" data-copie="${esc(fiche.suivi)}">${I.copie}</button><a class="btn petit" target="_blank" rel="noopener" href="${esc(fiche.suivi)}">${I.oeil}</a><button class="btn petit" data-nouveau-lien title="${langue === 'en' ? 'New link (the old one stops working)' : 'Nouveau lien (l\'ancien ne marche plus)'}">${I.relance}</button></div></div>
+      <div class="kv"><span>🔔 ${langue === 'en' ? 'Alerts' : 'Alertes'}</span><code>${compte.alertes ? `${compte.alertes} ${langue === 'en' ? 'phone(s)' : 'téléphone(s)'}` : (langue === 'en' ? 'not turned on by the customer' : 'pas activées par le client')}</code>
+      ${compte.alertes ? `<button class="btn petit" data-alerte-test>${langue === 'en' ? 'Send a test' : 'Envoyer un essai'}</button>` : '<span></span>'}</div></div>` : '';
+    const f = fenetre({
+      titre: `${t('Fiche')} · ${esc(compte.nom)}`,
+      large: true,
+      corps: `<div class="fiche-sections">${sections}${liens}${suivi}</div>
+        <details><summary class="petit muet">${t('Texte complet')}</summary><pre class="fiche">${esc(fiche.texte)}</pre></details>`,
+      pied: `<a class="btn" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(fiche.texte)}">${I.whatsapp}WhatsApp</a>
+        <a class="btn" target="_blank" rel="noopener" href="https://t.me/share/url?url=${encodeURIComponent(' ')}&text=${encodeURIComponent(fiche.texte)}">${I.telegram}Telegram</a>
+        <button class="btn primaire" data-copie-tout>${I.copie}${t('Copier tout')}</button>`,
+    });
+    f.addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-copie]');
+      if (b) copier(b.dataset.copie);
+      const t1 = e.target.closest('[data-alerte-test]');
+      if (t1) {
+        const r = await essayer(() => api('comptes.alerteTest', { nom: compte.nom }), t1);
+        if (r) toast(`${r.envoyes} ${langue === 'en' ? 'sent' : 'envoyée(s)'}${r.echecs ? `, ${r.echecs} ${langue === 'en' ? 'failed' : 'échec(s)'}` : ''}`, r.echecs ? 'av' : 'ok');
+      }
+      const n = e.target.closest('[data-nouveau-lien]');
+      if (n && await confirmer(langue === 'en' ? 'Create a new tracking link? The old one will stop working.' : 'Créer un nouveau lien de suivi ? L\'ancien ne marchera plus.', { bouton: langue === 'en' ? 'New link' : 'Nouveau lien', danger: false })) {
+        const r = await essayer(() => api('comptes.nouveauLien', { nom: compte.nom }));
+        if (r) { f.fermer(); montrerFiche(r.fiche, r.compte); }
+      }
+    });
+    $('[data-copie-tout]', f).addEventListener('click', () => copier(fiche.texte));
+  }
+
+  function formModifier(c) {
+    const enDate = (ms) => {
+      if (!ms) return '';
+      const d = new Date(ms - new Date(ms).getTimezoneOffset() * 60000);
+      return d.toISOString().slice(0, 16);
+    };
+    const f = fenetre({
+      titre: `${t('Modifier')} · ${esc(c.nom)}`,
+      corps: `<form id="form-modif">
+        <div class="champ"><label>${t('Nouveau mot de passe')}</label><div class="ligne-champ"><input class="entree mono" name="motDePasse" placeholder="${esc(c.motDePasse)}" maxlength="64"><button type="button" class="btn icone" data-generer>${I.relance}</button></div></div>
+        <div class="grille-2">
+          <div class="champ"><label>${t('Appareils')}</label><input class="entree" name="appareils" type="number" min="1" max="100" value="${c.appareils}"></div>
+          <div class="champ"><label>${t('Data (Go)')}</label><input class="entree" name="quotaGo" type="number" min="0" step="0.5" value="${c.quotaOctets ? +(c.quotaOctets / GO).toFixed(2) : ''}" placeholder="∞"></div>
+        </div>
+        ${admin() ? `<div class="champ"><label>${t('Date de fin')}</label><input class="entree" name="expire" type="datetime-local" value="${enDate(c.expire)}"></div>` : ''}
+        <div class="champ"><label>${t('Protocoles')}</label>${choixProtocoles(c.protocoles)}</div>
+        ${choixRevendeur(c.revendeur ? c.revendeur.id : null)}
+        <div class="champ"><label>${t('Note')}</label><input class="entree" name="note" maxlength="200" value="${esc(c.note)}"></div>
+        ${admin() && c.utilise ? `<div class="encart">${t('Data consommée')} : <b>${fmtOctets(c.utilise)}</b> · <a href="#" data-zero>${langue === 'en' ? 'reset to zero' : 'remettre à zéro'}</a></div>` : ''}
+      </form>`,
+      pied: `<button class="btn" data-fermer>${t('Annuler')}</button><button class="btn primaire" data-ok>${t('Enregistrer')}</button>`,
+    });
+    $('[data-generer]', f).addEventListener('click', () => { $('[name=motDePasse]', f).value = motDePasse(); });
+    const zero = $('[data-zero]', f);
+    if (zero) {
+      zero.addEventListener('click', async (e) => {
+        e.preventDefault();
+        if (await essayer(() => api('comptes.zero', { nom: c.nom }))) { toast(t('Compte modifié.')); f.fermer(); chargerComptes(); }
+      });
+    }
+    $('[data-ok]', f).addEventListener('click', async () => {
+      const d = valeurs($('#form-modif', f));
+      const p = { nom: c.nom, motDePasse: d.motDePasse || undefined, appareils: Number(d.appareils), quotaGo: d.quotaGo === '' ? 0 : Number(d.quotaGo), protocoles: d.protocoles, note: d.note };
+      if (admin()) {
+        if (d.expire) p.expire = new Date(d.expire).getTime();
+        if (S.revendeurs.length) p.revendeur = d.revendeur ? Number(d.revendeur) : null;
+      }
+      if (await essayer(() => api('comptes.modifier', p), $('[data-ok]', f))) {
+        f.fermer();
+        toast(t('Compte modifié.'));
+        chargerComptes();
+      }
+    });
+  }
+
+  function formProlonger(c) {
+    const f = fenetre({
+      titre: `${t('Prolonger')} · ${esc(c.nom)}`,
+      corps: `<p class="muet">${t('Fin')} : <b>${fmtDate(c.expire)}</b> (${reste(c.expire)})</p>
+        <div class="raccourcis">${[1, 3, 7, 15, 30, 60, 90].map((j) => `<button type="button" class="btn" data-j="${j}">+${j} ${langue === 'en' ? 'd' : 'j'}</button>`).join('')}</div>
+        <div class="champ"><label>${t('Jours à ajouter')}</label><input class="entree" name="jours" type="number" min="1" max="3650" value="30"></div>`,
+      pied: `<button class="btn" data-fermer>${t('Annuler')}</button><button class="btn primaire" data-ok>${t('Prolonger')}</button>`,
+    });
+    const go = async (jours, b) => {
+      const r = await essayer(() => api('comptes.prolonger', { nom: c.nom, jours }), b);
+      if (r) {
+        f.fermer();
+        toast(`${c.nom} : ${fmtDate(r.compte.expire)}`);
+        chargerComptes();
+      }
+    };
+    for (const b of $$('[data-j]', f)) b.addEventListener('click', () => go(Number(b.dataset.j), b));
+    $('[data-ok]', f).addEventListener('click', (e) => go(Number($('[name=jours]', f).value), e.currentTarget));
+  }
+
+  function exporterCsv() {
+    const l = comptesFiltres();
+    const lignes = [['nom', 'mot_de_passe', 'etat', 'fin', 'appareils', 'en_ligne', 'data_utilisee_go', 'data_max_go', 'protocoles', 'revendeur', 'note']];
+    for (const c of l) {
+      lignes.push([c.nom, c.motDePasse, c.etat, fmtDate(c.expire), c.appareils, c.enLigne, (c.utilise / GO).toFixed(3),
+        c.quotaOctets ? (c.quotaOctets / GO).toFixed(2) : '', c.protocoles.join(' '), c.revendeur ? c.revendeur.nom : '', c.note]);
+    }
+    const csv = lignes.map((r) => r.map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(';')).join('\r\n');
+    telecharger(`corridor-comptes-${new Date().toISOString().slice(0, 10)}.csv`, `﻿${csv}`, 'text/csv');
+  }
+
+  // --- Revendeurs -----------------------------------------------------------
+  async function pageRevendeurs() {
+    const c = $('#contenu');
+    const r = await api('revendeurs.liste').catch((e) => { toast(e.message, 'ko'); return { revendeurs: [] }; });
+    S.revendeurs = r.revendeurs;
+    c.innerHTML = `${entete(t('Revendeurs'), langue === 'en' ? 'Each reseller manages their own accounts, within the limits you set.' : 'Chaque revendeur gère ses comptes, dans les limites que vous fixez.',
+      `<button class="btn primaire" data-action="nouveau-revendeur">${I.plus}${t('Nouveau revendeur')}</button>`)}
+      ${S.revendeurs.length ? `<div class="grille-cartes">${S.revendeurs.map((x) => `<div class="carte revendeur" data-id="${x.id}">
+        <div class="carte-tete"><div><h3>🏪 ${esc(x.nom)} <span class="badge b-${x.etat === 'actif' ? 'actif' : 'expire'}">${esc(x.etat)}</span></h3>
+          <div class="meta">${t('Fin')} : ${fmtDate(x.expire)} (${reste(x.expire)}) · ${x.stats.enLigne} ${t('En ligne').toLowerCase()}</div></div></div>
+        <div class="carte-corps">
+          ${limite(t('Comptes'), x.stats.comptes, x.limiteComptes, x.stats.comptes, x.limiteComptes)}
+          ${limite(t('Appareils'), x.stats.appareils, x.limiteAppareils, x.stats.appareils, x.limiteAppareils)}
+          ${limite(t('Data'), x.stats.quotaEngage, x.quotaOctets, fmtOctets(x.stats.quotaEngage), fmtOctets(x.quotaOctets))}
+          <div class="puces">${x.protocoles.map((p) => `<span class="proto">${esc(p.toUpperCase())}</span>`).join('')}${x.tests ? `<span class="proto">${t('Tests').toUpperCase()}</span>` : ''}</div>
+          ${x.note ? `<div class="petit muet">${esc(x.note)}</div>` : ''}
+        </div>
+        <div class="pied">
+          <button class="btn petit" data-action="rev-comptes">${I.comptes}${t('Comptes')} (${x.stats.comptes})</button>
+          <button class="btn petit" data-action="rev-prolonger">${I.horloge}${t('Prolonger')}</button>
+          <button class="btn petit" data-action="rev-modifier">${I.stylo}${t('Modifier')}</button>
+          <button class="btn petit" data-action="rev-bloquer">${x.bloque ? I.ouvert : I.cadenas}${x.bloque ? t('Débloquer') : t('Bloquer')}</button>
+          <button class="btn petit danger" data-action="rev-supprimer">${I.poubelle}</button>
+        </div></div>`).join('')}</div>` : `<div class="carte"><div class="vide">${I.revendeurs}<div>${langue === 'en' ? 'No reseller yet.' : 'Aucun revendeur pour l\'instant.'}</div></div></div>`}`;
+    largeurs(c);
+  }
+
+  function formRevendeur(x) {
+    const nouveau = !x;
+    const v = x || { limiteComptes: 20, limiteAppareils: null, quotaOctets: null, protocoles: ['ssh', 'v2ray'], tests: true, dureeMaxJours: null, note: '' };
+    const enDate = (ms) => (ms ? new Date(ms - new Date(ms).getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '');
+    const noms = { ssh: 'SSH', v2ray: 'V2Ray', udp: 'UDP Custom', zivpn: 'ZiVPN' };
+    const f = fenetre({
+      titre: nouveau ? t('Nouveau revendeur') : `${t('Modifier')} · ${esc(x.nom)}`,
+      corps: `<form id="form-rev">
+        <div class="grille-2">
+          ${nouveau ? `<div class="champ"><label>${t('Nom d\'utilisateur')}</label><input class="entree" name="nom" autocapitalize="none" maxlength="32"></div>` : ''}
+          <div class="champ"><label>${nouveau ? t('Mot de passe (vide : automatique)') : t('Nouveau mot de passe')}</label><input class="entree mono" name="motDePasse" maxlength="64"></div>
+        </div>
+        <div class="grille-3">
+          <div class="champ"><label>${t('Comptes au plus')}</label><input class="entree" name="limiteComptes" type="number" min="1" value="${v.limiteComptes}"></div>
+          <div class="champ"><label>${t('Appareils au plus (tous comptes)')}</label><input class="entree" name="limiteAppareils" type="number" min="0" value="${v.limiteAppareils || ''}" placeholder="∞"></div>
+          <div class="champ"><label>${t('Data à répartir (Go)')}</label><input class="entree" name="quotaGo" type="number" min="0" step="1" value="${v.quotaOctets ? Math.round(v.quotaOctets / GO) : ''}" placeholder="∞"></div>
+        </div>
+        <div class="grille-2">
+          ${nouveau ? `<div class="champ"><label>${t('Validité (jours, 0 : sans fin)')}</label><input class="entree" name="jours" type="number" min="0" value="30"></div>`
+    : `<div class="champ"><label>${t('Date de fin')}</label><input class="entree" name="expire" type="datetime-local" value="${enDate(v.expire)}"><span class="aide">${langue === 'en' ? 'empty: no end' : 'vide : sans fin'}</span></div>`}
+          <div class="champ"><label>${t('Durée maximale d\'un compte (jours)')}</label><input class="entree" name="dureeMaxJours" type="number" min="0" value="${v.dureeMaxJours || ''}" placeholder="∞"></div>
+        </div>
+        <div class="champ"><label>${t('Protocoles')}</label><div class="puces">${['ssh', 'v2ray', 'udp', 'zivpn'].map((p) => `<label class="puce-choix"><input type="checkbox" name="protocoles" data-liste value="${p}" ${v.protocoles.includes(p) ? 'checked' : ''}>${noms[p]}</label>`).join('')}
+          <label class="puce-choix"><input type="checkbox" name="tests" ${v.tests ? 'checked' : ''}>${t('Peut créer des tests')}</label></div></div>
+        <div class="champ"><label>${t('Note')}</label><input class="entree" name="note" maxlength="300" value="${esc(v.note)}"></div>
+      </form>`,
+      pied: `<button class="btn" data-fermer>${t('Annuler')}</button><button class="btn primaire" data-ok>${nouveau ? t('Créer') : t('Enregistrer')}</button>`,
+    });
+    $('[data-ok]', f).addEventListener('click', async () => {
+      const d = valeurs($('#form-rev', f));
+      const p = { ...d, limiteComptes: Number(d.limiteComptes), limiteAppareils: d.limiteAppareils ? Number(d.limiteAppareils) : null, quotaGo: d.quotaGo === '' ? 0 : Number(d.quotaGo), dureeMaxJours: d.dureeMaxJours ? Number(d.dureeMaxJours) : null };
+      if (!d.motDePasse) delete p.motDePasse;
+      if (nouveau) p.jours = Number(d.jours || 0);
+      else { p.id = x.id; p.expire = d.expire ? new Date(d.expire).getTime() : null; }
+      const r = await essayer(() => api(nouveau ? 'revendeurs.creer' : 'revendeurs.modifier', p), $('[data-ok]', f));
+      if (!r) return;
+      f.fermer();
+      if (nouveau) {
+        const adresse = `${location.origin}/`;
+        const texte = `${S.profil.marque.nom} : ${langue === 'en' ? 'reseller panel' : 'panel revendeur'}\n${adresse}\n${t('Nom d\'utilisateur')} : ${r.revendeur.nom}\n${t('Mot de passe')} : ${r.motDePasse}`;
+        const g = fenetre({
+          titre: langue === 'en' ? 'Reseller created' : 'Revendeur créé',
+          corps: `<pre class="fiche">${esc(texte)}</pre>`,
+          pied: `<a class="btn" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(texte)}">${I.whatsapp}WhatsApp</a><button class="btn primaire" data-c>${I.copie}${t('Copier tout')}</button>`,
+        });
+        $('[data-c]', g).addEventListener('click', () => copier(texte));
+      } else toast(t('Réglages enregistrés.'));
+      pageRevendeurs();
+    });
+  }
+
+  // --- Serveur (réglages) ---------------------------------------------------
+  const ONGLETS = [['general', 'Général'], ['ports', 'Ports et réponse'], ['modules', 'Modules'], ['banniere', 'Bannière SSH'], ['alertes', 'Alertes'], ['securite', 'Sécurité'], ['maintenance', 'Maintenance']];
+
+  function interrupteur(nom, titre, sous, coche, extra = '') {
+    return `<div class="interrupteur"><div><b>${titre}</b><span>${sous}</span>${extra}</div><label class="bascule"><input type="checkbox" name="${nom}" ${coche ? 'checked' : ''}><i></i></label></div>`;
+  }
+
+  // Aperçu de la bannière : seules quelques balises de mise en forme passent.
+  function apercuBanniere(html) {
+    const doc = new DOMParser().parseFromString(`<div>${html}</div>`, 'text/html');
+    const permis = new Set(['B', 'I', 'U', 'BR', 'FONT', 'H1', 'H2', 'H3', 'H4', 'P', 'SMALL', 'BIG', 'STRONG', 'EM', 'CENTER']);
+    const nettoyer = (n) => {
+      for (const e of [...n.childNodes]) {
+        if (e.nodeType === 1) {
+          if (!permis.has(e.tagName)) { e.replaceWith(...e.childNodes); continue; }
+          for (const a of [...e.attributes]) {
+            if (!(e.tagName === 'FONT' && a.name === 'color' && /^#?[a-zA-Z0-9]{3,20}$/.test(a.value))) e.removeAttribute(a.name);
+          }
+          nettoyer(e);
+        } else if (e.nodeType !== 3) e.remove();
+      }
+    };
+    nettoyer(doc.body.firstChild);
+    return doc.body.firstChild.innerHTML;
+  }
+
+  async function pageServeur() {
+    const d = await api('reglages.lire').catch((e) => { toast(e.message, 'ko'); return null; });
+    if (!d) return;
+    S.reglages = d;
+    dessinerServeur();
+  }
+
+  function dessinerServeur() {
+    const d = S.reglages;
+    const g = d.reglages;
+    const c = $('#contenu');
+    const cert = d.certificat;
+    const travail = (cle) => {
+      const w = d.travaux[cle];
+      if (!w) return '';
+      return `<div class="encart ${w.etat === 'erreur' ? 'attention' : ''} petit">${w.etat === 'en cours' ? '<span class="chargement"></span> ' : ''}${esc(w.message)}</div>`;
+    };
+    let corps = '';
+    if (S.onglet === 'general') {
+      corps = `<div class="carte"><div class="carte-corps">
+        <div class="section-titre">${langue === 'en' ? 'Brand shown on account cards' : 'Marque affichée sur les fiches'}</div>
+        <div class="grille-2">
+          <div class="champ"><label>${t('Nom affiché')}</label><input class="entree" name="marque.nom" value="${esc(g.marque.nom)}" maxlength="40"></div>
+          <div class="champ"><label>${t('Contact')}</label><input class="entree" name="marque.contact" value="${esc(g.marque.contact)}" maxlength="120" placeholder="WhatsApp +237…, Telegram @…"></div>
+        </div>
+        <div class="champ"><label>${t('Message de la fiche')}</label><input class="entree" name="marque.message" value="${esc(g.marque.message)}" maxlength="200"></div>
+        <div class="section-titre">${langue === 'en' ? 'Address given to customers' : 'Adresse donnée aux clients'}</div>
+        <div class="grille-2">
+          <div class="champ"><label>${t('Nom de domaine')}</label><input class="entree" name="domaine" value="${esc(g.domaine)}" placeholder="vpn.mondomaine.com" autocapitalize="none"><span class="aide">${langue === 'en' ? 'empty: the VPS IP' : 'vide : l\'IP du VPS'}</span></div>
+          <div class="champ"><label>IP</label><input class="entree mono" name="ip" value="${esc(g.ip)}"></div>
+        </div>
+        <div class="champ"><label>${langue === 'en' ? 'CDN address (CloudFront, Cloudflare…)' : 'Adresse CDN (CloudFront, Cloudflare…)'}</label><input class="entree mono" name="cdn.hote" value="${esc((g.cdn && g.cdn.hote) || '')}" placeholder="d1234abcd.cloudfront.net" autocapitalize="none" spellcheck="false">
+          <span class="aide">${langue === 'en' ? 'Account cards also give the payload, HTTP Custom lines and V2Ray links through it. Empty: none.' : 'Les fiches donnent aussi la payload, les lignes HTTP Custom et les liens V2Ray qui passent par lui. Vide : aucun.'}</span></div>
+        <div class="champ"><label>${langue === 'en' ? 'Payload given to customers (CDN)' : 'Payload donnée aux clients (CDN)'}</label><textarea class="entree" name="cdn.payload" rows="4" spellcheck="false">${esc((g.cdn && g.cdn.payload) || '')}</textarea>
+          <span class="aide">${langue === 'en' ? '[cdn] becomes the CDN address above; [crlf], [host], [ua], [split]… are left for the customer\'s app. One line.' : '[cdn] devient l\'adresse CDN ci-dessus ; [crlf], [host], [ua], [split]… restent pour l\'application du client. Sur une seule ligne.'}</span></div>
+      </div></div>
+      <div class="carte"><div class="carte-tete"><h3>${t('Certificat')}</h3><span class="badge ${cert.type === 'Let\'s Encrypt' ? 'b-actif' : 'b-quota'}">${esc(cert.type)}</span></div><div class="carte-corps">
+        <p class="muet">${cert.domaine ? `${esc(cert.domaine)} · ` : ''}${cert.fin ? `${langue === 'en' ? 'valid until' : 'valable jusqu\'au'} ${fmtDate(cert.fin, false)}` : ''}</p>
+        <div class="champ"><label>${t('Adresse e-mail (Let\'s Encrypt)')}</label><input class="entree" name="email" value="${esc(g.email)}" type="email" placeholder="facultatif"></div>
+        ${travail('certificat')}
+        <p class="petit muet">${langue === 'en' ? 'Uses the domain above (it must point to this VPS, port 80 open). Renewed automatically. By continuing you accept the Let\'s Encrypt terms.' : 'Pour le nom de domaine ci-dessus (il doit pointer vers ce VPS, port 80 ouvert). Renouvelé tout seul. En continuant, vous acceptez les conditions de Let\'s Encrypt.'}</p>
+        <button class="btn" data-action="certificat" type="button">${I.cadenas}${t('Obtenir un certificat Let\'s Encrypt')}</button>
+      </div></div>`;
+    } else if (S.onglet === 'ports') {
+      corps = `<div class="carte"><div class="carte-corps">
+        <div class="grille-2">
+          <div class="champ"><label>${t('Ports HTTP (payload, WebSocket)')}</label><input class="entree mono" name="ports.http" value="${esc(g.ports.http.join(', '))}"><span class="aide">80, 8080, 8880…</span></div>
+          <div class="champ"><label>${t('Ports SSL/TLS')}</label><input class="entree mono" name="ports.tls" value="${esc(g.ports.tls.join(', '))}"><span class="aide">443, 8443…</span></div>
+        </div>
+        <div class="grille-3">
+          <div class="champ"><label>${t('Port SSH')}</label><input class="entree mono" name="ports.ssh" type="number" value="${g.ports.ssh}"></div>
+          <div class="champ"><label>${t('Port UDPGW')}</label><input class="entree mono" name="ports.udpgw" type="number" value="${g.ports.udpgw}"></div>
+          <div class="champ"><label>${t('Port du panel')}</label><input class="entree mono" name="ports.panel" type="number" value="${g.ports.panel}"><span class="aide">2053, 2083, 2087, 2096, 8443 : ${langue === 'en' ? 'work behind Cloudflare' : 'passent derrière Cloudflare'}</span></div>
+        </div>
+        <div class="encart petit">${langue === 'en' ? 'The SSH port must match sshd (22 by default). Changing the panel port: reopen the panel at the new address.' : 'Le port SSH doit être celui de sshd (22 par défaut). Si le port du panel change, rouvrez le panel à la nouvelle adresse.'}</div>
+        <div class="section-titre">${t('Réponse aux payloads')}</div>
+        <div class="grille-2">
+          <div class="champ"><label>${t('Réponse aux payloads')}</label><select class="entree" name="reponse.code"><option value="101" ${g.reponse.code === '101' ? 'selected' : ''}>101 Switching Protocols (WebSocket)</option><option value="200" ${g.reponse.code === '200' ? 'selected' : ''}>200 Connection established</option></select></div>
+          <div class="champ"><label>${t('Texte de la réponse')}</label><input class="entree" name="reponse.texte" value="${esc(g.reponse.texte)}" maxlength="120" placeholder="Switching Protocols"></div>
+        </div>
+      </div></div>`;
+    } else if (S.onglet === 'modules') {
+      const inst = d.modulesInstalles;
+      const bouton = (m) => (inst[m] ? `<span class="badge b-actif">${t('Installé')}</span>` : `<div><button class="btn petit" type="button" data-action="installer-module" data-module="${m}">${t('Installer')}</button></div>${travail(`module_${m}`)}`);
+      corps = `<div class="carte"><div class="carte-corps">
+        ${interrupteur('modules.v2ray', 'V2Ray (VLESS, VMESS, Trojan)', langue === 'en' ? 'WebSocket on the same ports as SSH (Xray).' : 'WebSocket sur les mêmes ports que le SSH (Xray).', g.modules.v2ray)}
+        ${interrupteur('modules.udpgw', 'UDPGW (badvpn)', langue === 'en' ? 'Calls and games through SSH: 127.0.0.1:' : 'Appels et jeux par le SSH : 127.0.0.1:' + g.ports.udpgw, g.modules.udpgw)}
+        ${interrupteur('modules.udpCustom', 'UDP Custom', langue === 'en' ? 'HTTP Custom UDP, UDP ports 1-65535 (closed-source program, checked fingerprint).' : 'UDP de HTTP Custom, ports UDP 1-65535 (programme non libre, empreinte vérifiée).', g.modules.udpCustom, bouton('udpCustom'))}
+        ${interrupteur('modules.zivpn', 'ZiVPN', langue === 'en' ? 'ZiVPN app, UDP ports 6000-19999 (closed-source program, checked fingerprint).' : 'Application ZiVPN, ports UDP 6000-19999 (programme non libre, empreinte vérifiée).', g.modules.zivpn, bouton('zivpn'))}
+        <div class="section-titre">${langue === 'en' ? 'V2Ray paths' : 'Chemins V2Ray'}</div>
+        <div class="grille-3">
+          <div class="champ"><label>VLESS</label><input class="entree mono" name="v2ray.vless" value="${esc(g.v2ray.vless)}"></div>
+          <div class="champ"><label>VMESS</label><input class="entree mono" name="v2ray.vmess" value="${esc(g.v2ray.vmess)}"></div>
+          <div class="champ"><label>Trojan</label><input class="entree mono" name="v2ray.trojan" value="${esc(g.v2ray.trojan)}"></div>
+        </div>
+      </div></div>`;
+    } else if (S.onglet === 'banniere') {
+      corps = `<div class="carte"><div class="carte-corps">
+        <div class="champ"><label>${t('Mode')}</label><select class="entree" name="banniere.mode">
+          <option value="dynamique" ${g.banniere.mode === 'dynamique' ? 'selected' : ''}>${t('État du compte (dynamique)')}</option>
+          <option value="statique" ${g.banniere.mode === 'statique' ? 'selected' : ''}>${t('La même pour tous')}</option>
+          <option value="aucune" ${g.banniere.mode === 'aucune' ? 'selected' : ''}>${t('Aucune')}</option></select>
+          <span class="aide">${langue === 'en' ? 'Dynamic: your text followed by the account\'s end date, data and devices.' : 'Dynamique : votre texte, puis la date de fin, la data et les appareils du compte.'}</span></div>
+        <div class="champ"><label>HTML</label><textarea class="entree" name="banniere.texte" id="texte-banniere" rows="6">${esc(g.banniere.texte)}</textarea>
+          <span class="aide">&lt;font color="#22d3ee"&gt;…&lt;/font&gt;, &lt;b&gt;, &lt;br&gt;</span></div>
+        <div class="section-titre">${t('Aperçu')}</div>
+        <div class="apercu-banniere" id="apercu-banniere"></div>
+      </div></div>`;
+    } else if (S.onglet === 'securite') {
+      const ar = g.antiRobots || {};
+      corps = `<div class="carte"><div class="carte-tete"><h3>🤖 ${langue === 'en' ? 'Password-guessing robots (SSH)' : 'Robots qui essaient les mots de passe (SSH)'}</h3></div><div class="carte-corps">
+        <p class="petit muet">${langue === 'en' ? 'An address that fails too many SSH logins is blocked on the direct SSH port. Never blocked: customers through payload, SSL or CloudFront, private networks, and an address that logged in as root in the last 24 h (you).' : 'Une adresse qui rate trop de connexions SSH est bloquée sur le port SSH direct. Jamais bloqués : les clients par payload, SSL ou CloudFront, les réseaux privés, et une adresse qui s\'est connectée en root dans les dernières 24 h (vous).'}</p>
+        ${interrupteur('antiRobots.actif', langue === 'en' ? 'Block robots' : 'Bloquer les robots', langue === 'en' ? 'Doubled on each repeat, 24 h at most.' : 'Doublé à chaque récidive, 24 h au plus.', ar.actif)}
+        <div class="grille-3">
+          <div class="champ"><label>${langue === 'en' ? 'Failures' : 'Échecs'}</label><input class="entree" name="antiRobots.essais" type="number" min="3" max="100" value="${ar.essais || 10}"></div>
+          <div class="champ"><label>${langue === 'en' ? 'Within (minutes)' : 'En (minutes)'}</label><input class="entree" name="antiRobots.minutes" type="number" min="1" max="1440" value="${ar.minutes || 10}"></div>
+          <div class="champ"><label>${langue === 'en' ? 'Blocked for (minutes)' : 'Bloquée pendant (minutes)'}</label><input class="entree" name="antiRobots.dureeMinutes" type="number" min="5" max="1440" value="${ar.dureeMinutes || 60}"></div>
+        </div>
+        <div class="champ"><label>${langue === 'en' ? 'Never block (one IP per line)' : 'Ne jamais bloquer (une IP par ligne)'}</label><textarea class="entree" name="antiRobots.exceptions" rows="2">${esc((ar.exceptions || []).join('\n'))}</textarea></div>
+        <div class="section-titre">${langue === 'en' ? 'Blocked right now' : 'Bloquées en ce moment'}</div>
+        <div id="liste-robots"><span class="chargement"></span></div>
+      </div></div>
+      <div class="carte"><div class="carte-corps">
+        ${interrupteur('antiTorrent', t('Anti-torrent'), langue === 'en' ? 'Blocks BitTorrent for tunnel users (SSH and V2Ray).' : 'Refuse BitTorrent aux comptes (SSH et V2Ray).', g.antiTorrent)}
+        <div class="encart petit">${langue === 'en' ? 'Always on: tunnels cannot reach the VPS services (127.0.0.1, private networks) or send e-mail (ports 25, 465, 587).' : 'Toujours actif : les tunnels ne joignent ni les services du VPS (127.0.0.1, réseaux privés) ni le courriel sortant (ports 25, 465, 587).'}</div>
+        <div class="champ"><label>${t('Sites refusés aux tunnels (un par ligne)')}</label><textarea class="entree" name="sitesBloques" rows="10">${esc(g.sitesBloques.join('\n'))}</textarea>
+          <span class="aide">${g.sitesBloques.length} ${langue === 'en' ? 'site(s), V2Ray only' : 'site(s), V2Ray seulement'}</span></div>
+        <div class="section-titre">${t('Comptes')}</div>
+        <div class="grille-2">
+          <div class="champ"><label>${t('Durée maximale d\'un test (heures)')}</label><input class="entree" name="tests.heuresMax" type="number" min="1" max="720" value="${g.tests.heuresMax}"></div>
+          <div class="champ"><label>${t('Supprimer les comptes expirés après (jours, 0 : jamais)')}</label><input class="entree" name="expires.supprimerApresJours" type="number" min="0" value="${g.expires.supprimerApresJours}"></div>
+        </div>
+        ${interrupteur('tests.supprimerALaFin', t('Supprimer les tests à la fin'), langue === 'en' ? 'Otherwise they stay, expired.' : 'Sinon ils restent, expirés.', g.tests.supprimerALaFin)}
+        <div class="champ"><label>${t('Redémarrage automatique du VPS (HH:MM, vide : jamais)')}</label><input class="entree mono" name="redemarrage.heure" value="${esc(g.redemarrage.heure)}" placeholder="04:30" maxlength="5"></div>
+      </div></div>`;
+    } else if (S.onglet === 'alertes') {
+      const a = g.alertes || {};
+      const certOk = d.certificat && d.certificat.type === 'Let\'s Encrypt';
+      corps = `<div class="carte"><div class="carte-corps">
+        ${certOk ? '' : `<div class="encart attention">${langue === 'en' ? 'Phones accept alerts only with a valid certificate (Let\'s Encrypt, in General).' : 'Les téléphones n\'acceptent les alertes qu\'avec un certificat valide (Let\'s Encrypt, dans Général).'}</div>`}
+        <p class="petit muet">${langue === 'en' ? 'The customer opens their tracking link once and taps « Turn alerts on »: the VPS then sends notifications to their phone, even with the page closed, whatever VPN app they use.' : 'Le client ouvre une fois son lien de suivi et touche « Activer les alertes » : le VPS envoie ensuite des notifications sur son téléphone, même page fermée, quelle que soit son application VPN.'}</p>
+        ${interrupteur('alertes.actif', langue === 'en' ? 'Customer alerts' : 'Alertes des clients', langue === 'en' ? 'The « Turn alerts on » button on tracking pages.' : 'Le bouton « Activer les alertes » des pages de suivi.', a.actif)}
+        <div class="grille-2">
+          <div class="champ"><label>${langue === 'en' ? 'One alert every (MB used)' : 'Une alerte tous les (Mo consommés)'}</label><input class="entree" name="alertes.palierMo" type="number" min="50" max="100000" value="${a.palierMo || 500}"></div>
+          <div class="champ"><label>${langue === 'en' ? 'Warn before the end (hours)' : 'Prévenir avant la fin (heures)'}</label><input class="entree" name="alertes.finAvantHeures" type="number" min="1" max="240" value="${a.finAvantHeures || 24}"></div>
+        </div>
+        ${interrupteur('alertes.quota80', langue === 'en' ? 'Alert at 80% of the data' : 'Alerte à 80 % de la data', langue === 'en' ? 'And always at 100% and when the account expires.' : 'Et toujours à 100 % et quand le compte expire.', a.quota80)}
+      </div></div>`;
+    } else if (S.onglet === 'maintenance') {
+      corps = `<div class="carte"><div class="carte-tete"><h3>${t('Sauvegarde')}</h3></div><div class="carte-corps">
+        <p class="muet petit">${langue === 'en' ? 'Accounts, passwords, resellers and settings. A copy is also kept every day on the VPS (14 days).' : 'Comptes, mots de passe, revendeurs et réglages. Une copie est aussi gardée chaque jour sur le VPS (14 jours).'}</p>
+        <div class="puces"><button class="btn" type="button" data-action="sauvegarde">${I.export}${t('Télécharger la sauvegarde')}</button>
+          <label class="btn">${I.relance}${t('Restaurer une sauvegarde')}<input type="file" accept=".json,application/json" class="cache" data-fichier="restaurer"></label></div>
+      </div></div>
+      <div class="carte"><div class="carte-tete"><h3>${t('Importer NOVA XTUNNEL (users.db)')}</h3></div><div class="carte-corps">
+        <p class="muet petit">${langue === 'en' ? 'You pick the accounts to bring: same names, passwords, end dates, devices and data. Nothing is imported before you confirm.' : 'Vous cochez les comptes à reprendre : mêmes noms, mots de passe, dates de fin, appareils et data. Rien n\'est importé avant votre confirmation.'}</p>
+        <div class="puces"><button class="btn" type="button" data-action="nova-vps">${I.serveur}${langue === 'en' ? 'NOVA file already on this VPS' : 'Fichier de NOVA déjà sur ce VPS'}</button>
+          <label class="btn">${I.export}${langue === 'en' ? 'Choose a file (users.db)' : 'Choisir un fichier (users.db)'}<input type="file" class="cache" data-fichier="nova"></label></div>
+      </div></div>
+      <div class="carte"><div class="carte-tete"><h3>${t('Administrateurs')}</h3><button class="btn petit" type="button" data-action="nouvel-admin">${I.plus}${t('Créer')}</button></div><div class="carte-corps" id="liste-admins"><span class="chargement"></span></div></div>
+      <div class="carte"><div class="carte-tete"><h3>${t('Services')}</h3></div><div class="carte-corps" id="liste-services"><span class="chargement"></span></div></div>`;
+    }
+    const sauver = !['maintenance'].includes(S.onglet);
+    c.innerHTML = `${entete(t('Serveur'), langue === 'en' ? 'Everything the VPS does, set here.' : 'Tout ce que fait le VPS, réglé ici.')}
+      <div class="onglets">${ONGLETS.map(([id, nom]) => `<button class="onglet ${S.onglet === id ? 'actif' : ''}" data-onglet="${id}">${t(nom)}</button>`).join('')}</div>
+      <form class="reglages pile" id="form-reglages">${corps}
+      ${sauver ? `<div class="enregistrer"><button class="btn primaire" type="submit">${t('Enregistrer')}</button></div>` : ''}</form>`;
+    const texte = $('#texte-banniere');
+    if (texte) {
+      const maj = () => { $('#apercu-banniere').innerHTML = apercuBanniere(texte.value); };
+      texte.addEventListener('input', maj);
+      maj();
+    }
+    $('#form-reglages').addEventListener('submit', (e) => { e.preventDefault(); enregistrerReglages(e.submitter); });
+    if (S.onglet === 'maintenance') { dessinerAdmins(); dessinerServices(); }
+    if (S.onglet === 'securite') dessinerRobots();
+    if (Object.values(d.travaux).some((w) => w.etat === 'en cours')) {
+      S.minuteries.push(setTimeout(async () => {
+        const n = await api('reglages.lire').catch(() => null);
+        if (n && S.page === 'serveur') {
+          S.reglages.travaux = n.travaux;
+          S.reglages.certificat = n.certificat;
+          S.reglages.modulesInstalles = n.modulesInstalles;
+          S.reglages.reglages.modules = n.reglages.modules;
+          dessinerServeur();
+        }
+      }, 3000));
+    }
+  }
+
+  async function enregistrerReglages(bouton) {
+    const g = JSON.parse(JSON.stringify(S.reglages.reglages));
+    for (const el of $$('#form-reglages [name]')) {
+      const chemin = el.name.split('.');
+      let o = g;
+      for (const k of chemin.slice(0, -1)) o = o[k];
+      const k = chemin[chemin.length - 1];
+      let v = el.type === 'checkbox' ? el.checked : el.value;
+      if (el.name === 'ports.http' || el.name === 'ports.tls') v = v.split(/[\s,;]+/).filter(Boolean).map(Number);
+      else if (el.name === 'sitesBloques' || el.name === 'antiRobots.exceptions') v = v.split(/\s+/).filter(Boolean);
+      else if (el.type === 'number') v = Number(v);
+      o[k] = v;
+    }
+    const r = await essayer(() => api('reglages.modifier', { reglages: g }), bouton);
+    if (!r) return;
+    toast(t('Réglages enregistrés.'));
+    for (const a of r.avertissements || []) toast(a, 'av');
+    for (const e of r.erreurs || []) toast(e, 'ko');
+    S.reglages.reglages = r.reglages;
+    S.profil = await api('profil');
+    dessinerServeur();
+  }
+
+  async function dessinerAdmins() {
+    const r = await api('admins.liste').catch(() => ({ admins: [] }));
+    const z = $('#liste-admins');
+    if (!z) return;
+    z.innerHTML = r.admins.map((a) => `<div class="service"><span><span class="point ok"></span><b>${esc(a.nom)}</b> <span class="muet petit">${fmtDate(a.cree, false)}</span></span>
+      ${a.nom !== S.profil.nom ? `<button class="btn petit danger" type="button" data-action="supprimer-admin" data-id="${a.id}">${I.poubelle}</button>` : `<span class="muet petit">${langue === 'en' ? 'you' : 'vous'}</span>`}</div>`).join('');
+  }
+
+  async function dessinerRobots(donnees) {
+    const r = donnees || await api('robots.liste').catch(() => ({ bannis: [] }));
+    const z = $('#liste-robots');
+    if (!z) return;
+    z.innerHTML = r.bannis.length
+      ? `<div class="services">${r.bannis.map((b) => `<div class="service"><span><span class="point ko"></span><b class="mono">${esc(b.ip)}</b>
+          <span class="muet petit">${b.echecs} ${langue === 'en' ? 'failures' : 'échecs'}${b.fois > 1 ? ` · ${b.fois}${langue === 'en' ? 'x' : 'e fois'}` : ''} · ${langue === 'en' ? 'until' : 'jusqu\'à'} ${fmtDate(b.jusqua)}</span></span>
+          <button class="btn petit" type="button" data-action="robot-debloquer" data-ip="${esc(b.ip)}">${t('Débloquer')}</button></div>`).join('')}</div>`
+      : `<p class="petit muet">${langue === 'en' ? 'None.' : 'Aucune.'}</p>`;
+  }
+
+  async function dessinerServices() {
+    const r = await api('services.etat').catch(() => ({ services: [] }));
+    const z = $('#liste-services');
+    if (!z) return;
+    z.innerHTML = `<div class="services">${r.services.map((x) => `<div class="service"><span><span class="point ${x.etat === 'active' ? 'ok' : 'ko'}"></span>${esc(x.libelle)} <span class="muet petit mono">${esc(x.nom)}</span></span>
+      ${x.nom !== 'corridor-agent' ? `<button class="btn petit" type="button" data-action="relancer" data-service="${esc(x.nom)}">${I.relance}${t('Redémarrer')}</button>` : ''}</div>`).join('')}</div>`;
+  }
+
+  // --- Journal --------------------------------------------------------------
+  async function pageJournal() {
+    const c = $('#contenu');
+    const r = await api('journal', { limite: 1000 }).catch((e) => { toast(e.message, 'ko'); return { journal: [] }; });
+    c.innerHTML = `${entete(t('Journal'), langue === 'en' ? 'What was done, by whom, and when.' : 'Ce qui a été fait, par qui, et quand.')}
+      <div class="barre-outils"><div class="recherche">${I.loupe}<input class="entree" id="recherche-journal" placeholder="${t('Rechercher')}…"></div></div>
+      <div class="carte"><div class="table-enveloppe"><table class="liste cartes"><thead><tr><th>${langue === 'en' ? 'When' : 'Quand'}</th><th>${langue === 'en' ? 'Who' : 'Qui'}</th><th>${langue === 'en' ? 'What' : 'Quoi'}</th></tr></thead>
+      <tbody id="lignes-journal"></tbody></table></div></div>`;
+    const dessiner = (q) => {
+      const l = r.journal.filter((j) => !q || `${j.qui} ${j.detail}`.toLowerCase().includes(q));
+      $('#lignes-journal').innerHTML = l.slice(0, 500).map((j) => `<tr><td data-l="${langue === 'en' ? 'When' : 'Quand'}" class="petit">${fmtDate(j.t)}</td><td data-l="${langue === 'en' ? 'Who' : 'Qui'}" class="petit mono">${esc(j.qui)}</td><td>${esc(j.detail)}</td></tr>`).join('')
+        || `<tr><td colspan="3"><div class="vide">${langue === 'en' ? 'Nothing.' : 'Rien.'}</div></td></tr>`;
+    };
+    dessiner('');
+    $('#recherche-journal').addEventListener('input', (e) => dessiner(e.target.value.trim().toLowerCase()));
+  }
+
+  // --- Mon compte -----------------------------------------------------------
+  function pageMoi() {
+    const c = $('#contenu');
+    const theme = lireLocal('corridor.theme') || 'auto';
+    c.innerHTML = `${entete(t('Mon compte'), `${esc(S.profil.nom)} · ${S.profil.role === 'revendeur' ? t('Revendeur') : t('Administrateur')}`)}
+      <div class="reglages pile">
+        <div class="carte"><div class="carte-tete"><h3>${t('Changer le mot de passe')}</h3></div><div class="carte-corps"><form id="form-mdp">
+          <div class="champ"><label>${t('Mot de passe actuel')}</label><input class="entree" type="password" name="ancien" autocomplete="current-password"></div>
+          <div class="grille-2"><div class="champ"><label>${t('Nouveau mot de passe')}</label><input class="entree" type="password" name="nouveau" autocomplete="new-password" minlength="8"></div>
+          <div class="champ"><label>${langue === 'en' ? 'Repeat' : 'Encore une fois'}</label><input class="entree" type="password" name="encore" autocomplete="new-password"></div></div>
+          <button class="btn primaire" type="submit">${t('Enregistrer')}</button>
+        </form></div></div>
+        <div class="carte"><div class="carte-corps"><div class="grille-2">
+          <div class="champ"><label>${t('Langue')}</label><select class="entree" id="choix-langue"><option value="fr" ${langue === 'fr' ? 'selected' : ''}>Français</option><option value="en" ${langue === 'en' ? 'selected' : ''}>English</option></select></div>
+          <div class="champ"><label>${t('Thème')}</label><select class="entree" id="choix-theme"><option value="auto" ${theme === 'auto' ? 'selected' : ''}>${t('Automatique')}</option><option value="light" ${theme === 'light' ? 'selected' : ''}>${t('Clair')}</option><option value="dark" ${theme === 'dark' ? 'selected' : ''}>${t('Sombre')}</option></select></div>
+        </div><p class="petit muet">CORRIDOR ${esc(S.profil.version)}</p></div></div>
+      </div>`;
+    $('#form-mdp').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const d = valeurs(e.target);
+      if (d.nouveau !== d.encore) return toast(langue === 'en' ? 'The two passwords differ.' : 'Les deux mots de passe diffèrent.', 'ko');
+      if (await essayer(() => api('moi.motDePasse', d), $('button', e.target))) {
+        toast(t('Réglages enregistrés.'));
+        e.target.reset();
+      }
+      return null;
+    });
+    $('#choix-langue').addEventListener('change', (e) => { langue = e.target.value; ecrireLocal('corridor.langue', langue); afficherCoquille(); aller('moi'); });
+    $('#choix-theme').addEventListener('change', (e) => { ecrireLocal('corridor.theme', e.target.value); appliquerTheme(); });
+  }
+
+  function appliquerTheme() {
+    const th = lireLocal('corridor.theme');
+    if (th === 'light' || th === 'dark') document.documentElement.dataset.theme = th;
+    else delete document.documentElement.dataset.theme;
+  }
+
+  // --- Actions (délégation des clics) ---------------------------------------
+  const compteDe = (el) => S.comptes.find((c) => c.nom === el.closest('[data-nom]').dataset.nom);
+  const revendeurDe = (el) => S.revendeurs.find((r) => r.id === Number(el.closest('[data-id]').dataset.id));
+
+  const ACTIONS = {
+    async deconnexion() {
+      await api('deconnexion').catch(() => {});
+      S.profil = null;
+      arreterMinuteries();
+      afficherConnexion();
+    },
+    nouveau() {
+      if (S.page !== 'comptes') aller('comptes');
+      formCompte('creer');
+    },
+    test() { formCompte('test'); },
+    multiples() { formMultiples(); },
+    csv() { exporterCsv(); },
+    async fiche(el) {
+      const r = await essayer(() => api('comptes.fiche', { nom: compteDe(el).nom }), el);
+      if (r) montrerFiche(r.fiche, r.compte);
+    },
+    prolonger(el) { formProlonger(compteDe(el)); },
+    modifier(el) { formModifier(compteDe(el)); },
+    async bloquer(el) {
+      const c = compteDe(el);
+      if (await essayer(() => api('comptes.bloquer', { nom: c.nom, bloque: !c.bloque }), el)) chargerComptes();
+    },
+    async supprimer(el) {
+      const c = compteDe(el);
+      if (!(await confirmer(langue === 'en' ? `Delete <b>${esc(c.nom)}</b>? Its connections are cut.` : `Supprimer <b>${esc(c.nom)}</b> ? Ses connexions sont coupées.`))) return;
+      if (await essayer(() => api('comptes.supprimer', { noms: [c.nom] }))) { toast(t('Compte(s) supprimé(s).')); S.selection.delete(c.nom); chargerComptes(); }
+    },
+    async 'supprimer-selection'() {
+      const noms = [...S.selection];
+      if (!(await confirmer(langue === 'en' ? `Delete ${noms.length} account(s)?` : `Supprimer ${noms.length} compte(s) ?`))) return;
+      if (await essayer(() => api('comptes.supprimer', { noms }))) { toast(t('Compte(s) supprimé(s).')); S.selection.clear(); chargerComptes(); }
+    },
+    deselectionner() { S.selection.clear(); dessinerListe(); },
+    async 'supprimer-expires'() {
+      const n = S.comptes.filter((c) => c.etat === 'expire').length;
+      if (!n) return toast(langue === 'en' ? 'No expired account.' : 'Aucun compte expiré.', 'av');
+      if (!(await confirmer(langue === 'en' ? `Delete the ${n} expired account(s)?` : `Supprimer les ${n} compte(s) expiré(s) ?`))) return null;
+      const r = await essayer(() => api('comptes.supprimerExpires'));
+      if (r) { toast(`${r.supprimes.length} ${t('Compte(s) supprimé(s).')}`); chargerComptes(); }
+      return null;
+    },
+    'tous-revendeurs'() { S.filtreRevendeur = null; aller('comptes'); },
+    'nouveau-revendeur'() { formRevendeur(null); },
+    'rev-modifier'(el) { formRevendeur(revendeurDe(el)); },
+    'rev-comptes'(el) { S.filtreRevendeur = revendeurDe(el).id; S.filtre = 'tous'; aller('comptes'); },
+    'rev-prolonger'(el) {
+      const x = revendeurDe(el);
+      const f = fenetre({
+        titre: `${t('Prolonger')} · ${esc(x.nom)}`,
+        corps: `<p class="muet">${t('Fin')} : <b>${fmtDate(x.expire)}</b></p><div class="raccourcis">${[7, 30, 90, 180, 365].map((j) => `<button class="btn" data-j="${j}">+${j} ${langue === 'en' ? 'd' : 'j'}</button>`).join('')}</div>`,
+      });
+      for (const b of $$('[data-j]', f)) {
+        b.addEventListener('click', async () => {
+          if (await essayer(() => api('revendeurs.prolonger', { id: x.id, jours: Number(b.dataset.j) }), b)) { f.fermer(); pageRevendeurs(); }
+        });
+      }
+    },
+    async 'rev-bloquer'(el) {
+      const x = revendeurDe(el);
+      if (!x.bloque && !(await confirmer(langue === 'en' ? `Block <b>${esc(x.nom)}</b>? All their accounts are cut until unblocked.` : `Bloquer <b>${esc(x.nom)}</b> ? Tous ses comptes sont coupés jusqu'au déblocage.`, { bouton: t('Bloquer') }))) return;
+      if (await essayer(() => api('revendeurs.bloquer', { id: x.id, bloque: !x.bloque }), el)) pageRevendeurs();
+    },
+    async 'rev-supprimer'(el) {
+      const x = revendeurDe(el);
+      const f = fenetre({
+        titre: `${t('Supprimer')} · ${esc(x.nom)}`,
+        corps: `<p>${langue === 'en' ? `What to do with their ${x.stats.comptes} account(s)?` : `Que faire de ses ${x.stats.comptes} compte(s) ?`}</p>
+          <label class="puce-choix"><input type="radio" name="sort" value="garder" checked>${langue === 'en' ? 'Keep them (managed by the admin)' : 'Les garder (gérés par l\'administrateur)'}</label><br><br>
+          <label class="puce-choix"><input type="radio" name="sort" value="supprimer">${langue === 'en' ? 'Delete them too' : 'Les supprimer aussi'}</label>`,
+        pied: `<button class="btn" data-fermer>${t('Annuler')}</button><button class="btn danger" data-ok>${t('Supprimer')}</button>`,
+      });
+      $('[data-ok]', f).addEventListener('click', async (e) => {
+        const avecComptes = $('input[name=sort]:checked', f).value === 'supprimer';
+        if (await essayer(() => api('revendeurs.supprimer', { id: x.id, avecComptes }), e.currentTarget)) { f.fermer(); pageRevendeurs(); }
+      });
+    },
+    async relancer(el) {
+      if (await essayer(() => api('services.redemarrer', { nom: el.dataset.service }), el)) {
+        toast(`${el.dataset.service} ${langue === 'en' ? 'restarted' : 'redémarré'}.`);
+        if (S.page === 'serveur') dessinerServices();
+      }
+    },
+    async orphelins(el) {
+      if (!(await confirmer(langue === 'en' ? 'Delete the Linux accounts of the group that are not in the database?' : 'Supprimer les comptes Linux du groupe qui ne sont pas dans la base ?'))) return;
+      const r = await essayer(() => api('orphelins.supprimer'), el);
+      if (r) toast(`${r.supprimes.length} ${langue === 'en' ? 'deleted' : 'supprimé(s)'}`);
+    },
+    async certificat(el) {
+      const r = await essayer(() => api('certificat.obtenir'), el);
+      if (r) { S.reglages.travaux.certificat = r.travail; dessinerServeur(); }
+    },
+    async 'installer-module'(el) {
+      const r = await essayer(() => api('modules.installer', { module: el.dataset.module }), el);
+      if (r) { S.reglages.travaux[`module_${el.dataset.module}`] = r.travail; dessinerServeur(); }
+    },
+    'nova-vps'() { choisirNova({ surLeVps: true }); },
+    async 'robot-debloquer'(el) {
+      const r = await essayer(() => api('robots.debloquer', { ip: el.dataset.ip }), el);
+      if (r) { toast(`${el.dataset.ip} ${langue === 'en' ? 'unblocked' : 'débloquée'}`); dessinerRobots(r); }
+    },
+    async sauvegarde(el) {
+      const r = await essayer(() => api('sauvegarde.exporter'), el);
+      if (r) telecharger(r.nom, r.contenu);
+    },
+    'nouvel-admin'() {
+      const f = fenetre({
+        titre: langue === 'en' ? 'New administrator' : 'Nouvel administrateur',
+        corps: `<form id="form-admin"><div class="champ"><label>${t('Nom d\'utilisateur')}</label><input class="entree" name="nom" autocapitalize="none"></div>
+          <div class="champ"><label>${t('Mot de passe')}</label><input class="entree mono" name="motDePasse" value="${motDePasse(12)}" minlength="8"></div></form>`,
+        pied: `<button class="btn" data-fermer>${t('Annuler')}</button><button class="btn primaire" data-ok>${t('Créer')}</button>`,
+      });
+      $('[data-ok]', f).addEventListener('click', async (e) => {
+        if (await essayer(() => api('admins.creer', valeurs($('#form-admin', f))), e.currentTarget)) { f.fermer(); dessinerAdmins(); }
+      });
+    },
+    async 'supprimer-admin'(el) {
+      if (!(await confirmer(langue === 'en' ? 'Delete this administrator?' : 'Supprimer cet administrateur ?'))) return;
+      if (await essayer(() => api('admins.supprimer', { id: Number(el.dataset.id) }), el)) dessinerAdmins();
+    },
+  };
+
+  document.addEventListener('click', (e) => {
+    const langueLien = e.target.closest('[data-langue]');
+    if (langueLien) {
+      e.preventDefault();
+      langue = langueLien.dataset.langue;
+      ecrireLocal('corridor.langue', langue);
+      if (S.profil) { afficherCoquille(); aller(S.page); } else afficherConnexion();
+      return;
+    }
+    const page = e.target.closest('[data-page]');
+    if (page) {
+      if (page.dataset.page === 'comptes') S.filtreRevendeur = null;
+      aller(page.dataset.page);
+      return;
+    }
+    const onglet = e.target.closest('[data-onglet]');
+    if (onglet) {
+      S.onglet = onglet.dataset.onglet;
+      dessinerServeur();
+      return;
+    }
+    const filtre = e.target.closest('[data-filtre]');
+    if (filtre) {
+      S.filtre = filtre.dataset.filtre;
+      dessinerListe();
+      return;
+    }
+    const choix = e.target.closest('[data-choix]');
+    if (choix) {
+      if (choix.checked) S.selection.add(choix.dataset.choix);
+      else S.selection.delete(choix.dataset.choix);
+      dessinerListe();
+      return;
+    }
+    const a = e.target.closest('[data-action]');
+    if (!a) return;
+    if (a.dataset.action === 'tout') {
+      const liste = comptesFiltres();
+      if (a.checked) for (const c of liste) S.selection.add(c.nom);
+      else S.selection.clear();
+      dessinerListe();
+      return;
+    }
+    const f = ACTIONS[a.dataset.action];
+    if (f) {
+      if (a.tagName === 'A') e.preventDefault();
+      f(a);
+    }
+  });
+
+  document.addEventListener('change', async (e) => {
+    const champ = e.target.closest('[data-fichier]');
+    if (!champ || !champ.files.length) return;
+    const fichier = champ.files[0];
+    champ.value = '';
+    const contenu = await lireFichier(fichier);
+    if (champ.dataset.fichier === 'restaurer') {
+      if (!(await confirmer(langue === 'en' ? 'Replace ALL accounts, resellers and settings with this backup? (A copy of the current state is kept on the VPS.)' : 'Remplacer TOUS les comptes, revendeurs et réglages par cette sauvegarde ? (Une copie de l\'état actuel est gardée sur le VPS.)', { bouton: langue === 'en' ? 'Restore' : 'Restaurer' }))) return;
+      const r = await essayer(() => api('sauvegarde.importer', { contenu }));
+      if (r) { toast(`${r.comptes} ${langue === 'en' ? 'account(s) restored' : 'compte(s) restauré(s)'}`); pageServeur(); }
+    } else if (champ.dataset.fichier === 'nova') {
+      choisirNova({ contenu });
+    }
+  });
+
+  // Import de NOVA : la liste du fichier, des cases à cocher, puis l'import
+  // des seuls comptes cochés.
+  async function choisirNova(source) {
+    const ap = await essayer(() => api('import.nova.apercu', source));
+    if (!ap) return;
+    if (!S.revendeurs.length) {
+      try { S.revendeurs = (await api('revendeurs.liste')).revendeurs; } catch { /* sans revendeurs */ }
+    }
+    const comptes = ap.comptes;
+    const coches = new Set();
+    let filtre = 'tous';
+    let q = '';
+    const en = langue === 'en';
+    const FILTRES_NOVA = [
+      ['tous', en ? 'All' : 'Tous', () => true],
+      ['actifs', en ? 'Active' : 'Actifs', (c) => !c.refus && !c.expire_deja],
+      ['expires', en ? 'Expired' : 'Expirés', (c) => !c.refus && c.expire_deja],
+      ['deja', en ? 'Already in CORRIDOR' : 'Déjà dans CORRIDOR', (c) => !!c.refus],
+    ];
+    const visibles = () => comptes.filter((c) => FILTRES_NOVA.find((x) => x[0] === filtre)[2](c) && (!q || c.nom.toLowerCase().includes(q)));
+    const f = fenetre({
+      titre: en ? 'Import from NOVA XTUNNEL' : 'Importer de NOVA XTUNNEL',
+      large: true,
+      corps: `<p class="petit muet">${esc(ap.source)} · ${comptes.length} ${en ? 'account(s)' : 'compte(s)'}</p>
+        <div class="barre-outils">
+          <div class="recherche">${I.loupe}<input class="entree" id="nova-q" placeholder="${t('Rechercher')}…" autocomplete="off"></div>
+          <div class="filtres" id="nova-filtres">${FILTRES_NOVA.map(([id, nom, test]) => `<button type="button" class="filtre ${id === 'tous' ? 'actif' : ''}" data-nf="${id}">${nom} <b>${comptes.filter(test).length}</b></button>`).join('')}</div>
+        </div>
+        <div class="puces nova-actions"><button type="button" class="btn petit" data-nova-tout>${en ? 'Tick the ones shown' : 'Cocher ceux affichés'}</button><button type="button" class="btn petit fantome" data-nova-rien>${en ? 'Untick all' : 'Tout décocher'}</button></div>
+        <div class="table-enveloppe nova-liste"><table class="liste"><thead><tr><th class="case"></th><th>${t('Compte')}</th><th>${t('Fin')}</th><th>${t('Appareils')}</th><th>${t('Data')}</th><th>${t('État')}</th></tr></thead><tbody id="nova-lignes"></tbody></table></div>
+        ${S.revendeurs.length ? `<div class="champ"><label>${t('Confier au revendeur')}</label><select class="entree" id="nova-revendeur"><option value="">${t('— Administrateur —')}</option>${S.revendeurs.map((r) => `<option value="${r.id}">${esc(r.nom)}</option>`).join('')}</select></div>` : ''}`,
+      pied: `<button class="btn" data-fermer>${t('Annuler')}</button><button class="btn primaire" data-nova-ok disabled>${en ? 'Import' : 'Importer'} <b id="nova-n">0</b></button>`,
+    });
+    const dessiner = () => {
+      const l = visibles();
+      $('#nova-lignes', f).innerHTML = l.map((c) => {
+        const etat = c.refus
+          ? `<span class="badge b-neutre" title="${esc(c.refus)}">${esc(c.refus)}</span>`
+          : c.expire_deja ? `<span class="badge b-expire">${t('Expirés').replace(/s$/, '')}</span>` : `<span class="badge b-actif">${en ? 'Active' : 'Actif'}</span>`;
+        const data = c.quotaOctets ? `${fmtOctets(c.utilise)} / ${fmtOctets(c.quotaOctets)}` : `${fmtOctets(c.utilise)} · ${t('illimitée')}`;
+        return `<tr><td class="case"><input type="checkbox" data-nova="${esc(c.nom)}" ${coches.has(c.nom) ? 'checked' : ''} ${c.refus ? 'disabled' : ''} aria-label="${esc(c.nom)}"></td>
+          <td><b>${esc(c.nom)}</b></td><td class="petit">${c.expire ? `${fmtDate(c.expire, false)}<div class="muet">${reste(c.expire)}</div>` : t('jamais')}</td>
+          <td>${c.appareils}</td><td class="petit">${data}</td><td>${etat}</td></tr>`;
+      }).join('') || `<tr><td colspan="6"><div class="vide">${t('Aucun compte')}</div></td></tr>`;
+      $('#nova-n', f).textContent = coches.size;
+      $('[data-nova-ok]', f).disabled = coches.size === 0;
+      for (const b of $$('[data-nf]', f)) b.classList.toggle('actif', b.dataset.nf === filtre);
+    };
+    dessiner();
+    $('#nova-q', f).addEventListener('input', (e) => { q = e.target.value.trim().toLowerCase(); dessiner(); });
+    f.addEventListener('click', async (e) => {
+      const nf = e.target.closest('[data-nf]');
+      if (nf) { filtre = nf.dataset.nf; dessiner(); return; }
+      const c = e.target.closest('[data-nova]');
+      if (c) { if (c.checked) coches.add(c.dataset.nova); else coches.delete(c.dataset.nova); dessiner(); return; }
+      if (e.target.closest('[data-nova-tout]')) { for (const x of visibles()) if (!x.refus) coches.add(x.nom); dessiner(); return; }
+      if (e.target.closest('[data-nova-rien]')) { coches.clear(); dessiner(); return; }
+      const ok = e.target.closest('[data-nova-ok]');
+      if (!ok || !coches.size) return;
+      const sel = $('#nova-revendeur', f);
+      const params = { ...source, noms: [...coches], revendeur: sel && sel.value ? Number(sel.value) : undefined };
+      const r = await essayer(() => api('import.nova', params), ok);
+      if (!r) return;
+      f.fermer();
+      toast(`${r.importes.length} ${en ? 'imported' : 'importé(s)'}${r.expires ? ` (${r.expires} ${en ? 'expired' : 'expiré(s)'})` : ''}${r.ignores.length ? `, ${r.ignores.length} ${en ? 'skipped' : 'ignoré(s)'}` : ''}`);
+      if (r.ignores.length) fenetre({ titre: en ? 'Skipped' : 'Ignorés', corps: `<pre class="fiche">${esc(r.ignores.join('\n'))}</pre>` });
+    });
+  }
+
+  window.addEventListener('hashchange', () => {
+    const p = location.hash.replace('#/', '');
+    if (S.profil && p && p !== S.page) aller(p);
+  });
+
+  async function demarrer() {
+    appliquerTheme();
+    try {
+      S.profil = await api('profil');
+    } catch {
+      return;
+    }
+    afficherCoquille();
+    aller(location.hash.replace('#/', '') || 'tableau');
+  }
+
+  demarrer();
+})();
