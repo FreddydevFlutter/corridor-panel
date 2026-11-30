@@ -1207,7 +1207,7 @@ class Agent {
     // Le jeton est cherché dans ce qui est collé : caractères invisibles du
     // copier-coller, ou tout le message de @BotFather, sont tolérés.
     const brutTg = String(n.telegram.jeton || '').replace(/[​-‏‪-‮⁠-⁯﻿]/g, '');
-    const trouveTg = /(?<!d)(d{5,15}:[A-Za-z0-9_-]{30,60})(?![A-Za-z0-9_-])/.exec(brutTg);
+    const trouveTg = /(?<![0-9])([0-9]{5,15}:[A-Za-z0-9_-]{30,60})(?![A-Za-z0-9_-])/.exec(brutTg);
     if (brutTg.trim() && !trouveTg) throw new ErreurCorridor('Jeton Telegram introuvable dans ce qui est collé : copiez la ligne du type 123456789:AAE… que donne @BotFather.');
     n.telegram.jeton = trouveTg ? trouveTg[1] : '';
     if (n.telegram.jeton && n.telegram.jeton !== g.telegram.jeton && !SIMULATION) {
