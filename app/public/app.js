@@ -407,10 +407,12 @@
     return `<div class="activite">${liste.map((j) => `<div class="evt"><div class="quand">${ilYa(j.t)}</div><div><div class="quoi">${esc(j.detail)}</div><div class="par">${esc(j.qui)}</div></div></div>`).join('')}</div>`;
   }
 
-  function limite(libelle, utilise, max, texteUtilise, texteMax) {
-    if (!max) return `<div class="limite"><div class="limite-tete"><b>${libelle}</b><span>${texteUtilise} · ${t('illimité')}</span></div></div>`;
+  // f : mise en forme des nombres (fmtOctets pour la data) ; montre aussi ce qui reste.
+  function limite(libelle, utilise, max, f = String) {
+    if (!max) return `<div class="limite"><div class="limite-tete"><b>${libelle}</b><span>${f(utilise)} · ${t('illimité')}</span></div></div>`;
     const p = pourcent(utilise, max);
-    return `<div class="limite"><div class="limite-tete"><b>${libelle}</b><span>${texteUtilise} / ${texteMax}</span></div><div class="barre ${p > 85 ? 'chaud' : ''}"><i data-w="${p}"></i></div></div>`;
+    const r = Math.max(0, max - utilise);
+    return `<div class="limite"><div class="limite-tete"><b>${libelle}</b><span>${f(utilise)} / ${f(max)} · <b class="${r ? 'reste-ok' : 'reste-zero'}">${langue === 'en' ? `${f(r)} left` : `reste ${f(r)}`}</b></span></div><div class="barre ${p > 85 ? 'chaud' : ''}"><i data-w="${p}"></i></div></div>`;
   }
 
   async function pageTableau() {
@@ -452,9 +454,10 @@
       } else {
         const r = d.revendeur;
         html += `<div class="tableau-bord"><div class="carte"><div class="carte-tete"><h3>${t('Mes limites')}</h3><span class="badge b-${r.etat === 'actif' ? 'actif' : 'expire'}">${esc(r.etat)}</span></div><div class="carte-corps">
-          ${limite(t('Comptes'), r.stats.comptes, r.limiteComptes, r.stats.comptes, r.limiteComptes)}
-          ${limite(t('Appareils'), r.stats.appareils, r.limiteAppareils, r.stats.appareils, r.limiteAppareils)}
-          ${limite(t('Data'), r.stats.quotaEngage, r.quotaOctets, fmtOctets(r.stats.quotaEngage), fmtOctets(r.quotaOctets))}
+          ${limite(t('Comptes'), r.stats.comptes, r.limiteComptes)}
+          ${limite(t('Appareils'), r.stats.appareils, r.limiteAppareils)}
+          ${limite(langue === 'en' ? 'Data allotted' : 'Data répartie', r.stats.quotaEngage, r.quotaOctets, fmtOctets)}
+          <div class="petit muet">${langue === 'en' ? 'Used by your customers' : 'Consommée par vos clients'} : <b>${fmtOctets(r.stats.utilise)}</b> · ${r.stats.enLigne} ${t('En ligne').toLowerCase()}</div>
           <div class="encart">${t('Fin de mon compte revendeur')} : <b>${fmtDate(r.expire)}</b> (${reste(r.expire)})${r.dureeMaxJours ? ` · ${langue === 'en' ? 'max' : 'au plus'} ${r.dureeMaxJours} ${langue === 'en' ? 'days per account' : 'jours par compte'}` : ''}</div>
           <div class="puces">${r.protocoles.map((x) => `<span class="proto">${esc(x.toUpperCase())}</span>`).join('')}</div>
         </div></div>
@@ -778,9 +781,10 @@
         <div class="carte-tete"><div><h3>🏪 ${esc(x.nom)} <span class="badge b-${x.etat === 'actif' ? 'actif' : 'expire'}">${esc(x.etat)}</span></h3>
           <div class="meta">${t('Fin')} : ${fmtDate(x.expire)} (${reste(x.expire)}) · ${x.stats.enLigne} ${t('En ligne').toLowerCase()}</div></div></div>
         <div class="carte-corps">
-          ${limite(t('Comptes'), x.stats.comptes, x.limiteComptes, x.stats.comptes, x.limiteComptes)}
-          ${limite(t('Appareils'), x.stats.appareils, x.limiteAppareils, x.stats.appareils, x.limiteAppareils)}
-          ${limite(t('Data'), x.stats.quotaEngage, x.quotaOctets, fmtOctets(x.stats.quotaEngage), fmtOctets(x.quotaOctets))}
+          ${limite(t('Comptes'), x.stats.comptes, x.limiteComptes)}
+          ${limite(t('Appareils'), x.stats.appareils, x.limiteAppareils)}
+          ${limite(langue === 'en' ? 'Data allotted' : 'Data répartie', x.stats.quotaEngage, x.quotaOctets, fmtOctets)}
+          <div class="petit muet">${langue === 'en' ? 'Used by customers' : 'Consommée par ses clients'} : ${fmtOctets(x.stats.utilise)}</div>
           <div class="puces">${x.protocoles.map((p) => `<span class="proto">${esc(p.toUpperCase())}</span>`).join('')}${x.tests ? `<span class="proto">${t('Tests').toUpperCase()}</span>` : ''}</div>
           ${x.note ? `<div class="petit muet">${esc(x.note)}</div>` : ''}
         </div>
@@ -1013,7 +1017,7 @@
         <div class="champ"><label>${en ? 'Bot token' : 'Jeton du robot'}</label><input class="entree mono" name="telegram.jeton" type="password" autocomplete="off" value="${esc(tg.jeton || '')}" placeholder="123456789:AAE…"></div>
         <div class="section-titre">${en ? 'Linked chats (only these are obeyed)' : 'Discussions liées (seules elles sont obéies)'}</div>
         ${(tg.discussions || []).length ? `<div class="services">${tg.discussions.map((x) => `<div class="service"><span><span class="point ok"></span>${esc(x.nom)} <span class="muet petit">${x.role === 'revendeur' ? (en ? 'reseller' : 'revendeur') : 'admin'} · ${fmtDate(x.depuis, false)}</span></span><button class="btn petit danger" type="button" data-action="telegram-delier" data-id="${x.id}">${t('Supprimer')}</button></div>`).join('')}</div>` : `<p class="petit muet">${en ? 'None yet.' : 'Aucune pour le moment.'}</p>`}
-        <div class="encart petit">/client nom motdepasse jours [appareils] [Go] · /test heures · /revendeur nom motdepasse comptes jours · /prolonger nom jours · /supprimer nom · /fiche nom · /liste</div>
+        <div class="encart petit">/client nom motdepasse jours [appareils] [Go] · /test heures · /revendeur nom motdepasse comptes jours · /prolonger nom jours · /supprimer nom · /fiche nom · /liste · /quota [revendeur]</div>
       </div></div>`;
     } else if (S.onglet === 'maintenance') {
       corps = `<div class="carte"><div class="carte-tete"><h3>${t('Sauvegarde')}</h3></div><div class="carte-corps">
@@ -1144,7 +1148,7 @@
           <p class="petit muet">${langue === 'en' ? 'Create your customers and trials from Telegram, with the same limits as here.' : 'Créez vos clients et vos tests depuis Telegram, avec les mêmes limites qu’ici.'}</p>
           <p class="petit">${langue === 'en' ? 'Send to' : 'Envoyez à'} <b>${esc(S.profil.telegram.robot || (langue === 'en' ? 'the bot' : 'le robot'))}</b> :</p>
           <div class="kv"><span>${langue === 'en' ? 'Link' : 'Liaison'}</span><code>/lier ${esc(S.profil.telegram.code)}</code><button class="btn petit" type="button" data-copie-lier="/lier ${esc(S.profil.telegram.code)}">${I.copie}</button></div>
-          <p class="petit muet">/client nom motdepasse jours [appareils] [Go] · /test heures · /prolonger nom jours · /supprimer nom · /fiche nom · /liste</p>
+          <p class="petit muet">/client nom motdepasse jours [appareils] [Go] · /test heures · /prolonger nom jours · /supprimer nom · /fiche nom · /liste · /quota</p>
         </div></div>` : ''}
       </div>`;
     $('#form-mdp').addEventListener('submit', async (e) => {

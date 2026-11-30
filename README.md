@@ -45,11 +45,15 @@ liens V2Ray.
 - **Import de NOVA XTUNNEL** : les comptes de `/etc/novaxtunnel/users.db`,
   avec leur data consommée, en cochant ceux à reprendre.
 - **Robot Telegram** de l'administrateur : `/client`, `/test`, `/revendeur`,
-  `/prolonger`, `/supprimer`, `/fiche`, `/liste`, sans ouvrir le panel. Jeton
-  de @BotFather dans **Serveur > Telegram** ; seules les discussions liées par
-  un code à 6 chiffres sont obéies ; aucun port à ouvrir. Les **revendeurs**
-  s'y lient avec leur propre code (**Mon compte**) et n'ont que leurs droits :
-  leurs comptes, leurs limites, pas de `/revendeur`.
+  `/prolonger`, `/supprimer`, `/fiche`, `/liste`, `/quota`, sans ouvrir le
+  panel. Jeton de @BotFather dans **Serveur > Telegram** ; seules les
+  discussions liées par un code à 6 chiffres sont obéies ; aucun port à
+  ouvrir. Les **revendeurs** s'y lient avec leur propre code (**Mon compte**)
+  et n'ont que leurs droits : leurs comptes, leurs limites, pas de
+  `/revendeur`. `/quota` leur dit ce qui leur reste (comptes, appareils, data
+  à répartir, data consommée, date de fin) ; l'administrateur y voit tous ses
+  revendeurs, ou un seul avec `/quota nom`. Le panel du revendeur montre aussi
+  ce qui lui reste.
 - **Anti-robots** : une adresse qui rate trop de mots de passe SSH est
   bloquée sur le port SSH direct (jamais les clients qui passent par
   payload, SSL ou CDN).

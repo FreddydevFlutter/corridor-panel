@@ -12,22 +12,49 @@ const https = require('https');
 const crypto = require('crypto');
 const { journal, dateFr, resteLisible, formatOctets, SIMULATION } = require('./commun');
 
-const AIDE = [
-  '🤖 Commandes',
+const COMMANDES = [
   '/client nom motdepasse jours [appareils] [Go]',
   '/test heures',
-  '/revendeur nom motdepasse comptes jours',
   '/prolonger nom jours',
   '/supprimer nom',
   '/fiche nom',
   '/liste',
-  '',
-  'Exemple : /client paul 1234 30 2 10',
-  'Mot de passe « - » : automatique. Go 0 : illimité.',
-].join('\n');
+];
+const FIN_AIDE = ['', 'Exemple : /client paul 1234 30 2 10', 'Mot de passe « - » : automatique. Go 0 : illimité.'];
 
-// Un revendeur ne crée pas de revendeur.
-const AIDE_REVENDEUR = AIDE.split('\n').filter((l) => !l.startsWith('/revendeur')).join('\n');
+const AIDE = ['🤖 Commandes', ...COMMANDES.slice(0, 2), '/revendeur nom motdepasse comptes jours', ...COMMANDES.slice(2),
+  '/quota [revendeur] : ce qu\'il reste aux revendeurs', ...FIN_AIDE].join('\n');
+
+// Un revendeur ne crée pas de revendeur et ne voit que son propre quota.
+const AIDE_REVENDEUR = ['🤖 Commandes', ...COMMANDES, '/quota : ce qu\'il vous reste', ...FIN_AIDE].join('\n');
+
+const ETATS = { actif: 'actif', bloque: 'bloqué', expire: 'expiré' };
+
+// Ce qu'un revendeur a utilisé et ce qu'il lui reste (vueRevendeur de l'agent).
+function texteQuota(v) {
+  const s = v.stats;
+  const ligne = (emoji, libelle, utilise, max, f = String) => (max
+    ? `${emoji} ${libelle} : ${f(utilise)} / ${f(max)} · reste ${f(Math.max(0, max - utilise))}`
+    : `${emoji} ${libelle} : ${f(utilise)} · illimité`);
+  return [
+    `📊 Quota de ${v.nom} (${ETATS[v.etat] || v.etat})`,
+    '',
+    ligne('👥', 'Comptes', s.comptes, v.limiteComptes),
+    ligne('📱', 'Appareils', s.appareils, v.limiteAppareils),
+    ligne('💾', 'Data répartie', s.quotaEngage, v.quotaOctets, formatOctets),
+    `📉 Consommée par les clients : ${formatOctets(s.utilise)}`,
+    `🟢 ${s.enLigne} en ligne · ${s.actifs} actif(s) · ${s.expires} expiré(s)`,
+    `⏳ Fin du compte revendeur : ${v.expire ? `${dateFr(v.expire)} (${resteLisible(v.expire)})` : 'sans fin'}`,
+    `${v.dureeMaxJours ? `📅 ${v.dureeMaxJours} jour(s) au plus par compte · ` : ''}🧪 Tests : ${v.tests ? 'oui' : 'non'}`,
+  ].join('\n');
+}
+
+// Une ligne par revendeur, pour l'administrateur.
+function resumeQuota(v) {
+  const s = v.stats;
+  const data = v.quotaOctets ? `data reste ${formatOctets(Math.max(0, v.quotaOctets - s.quotaEngage))}` : 'data illimitée';
+  return `🏪 ${v.nom} (${ETATS[v.etat] || v.etat}) : ${s.comptes}/${v.limiteComptes} comptes · ${data} · ${v.expire ? resteLisible(v.expire) : 'sans fin'}`;
+}
 
 function appel(jeton, methode, params) {
   return new Promise((ok, ko) => {
@@ -226,6 +253,23 @@ class Telegram {
         const { comptes } = ag.listeComptes(acteur);
         const lignes = comptes.slice(0, 40).map((c) => `${c.enLigne ? '🟢' : '⚪'} ${c.nom} · ${c.libelleEtat} · ${resteLisible(c.expire)} · ${formatOctets(c.utilise)}`);
         return `${comptes.length} compte(s), ${comptes.filter((c) => c.enLigne).length} en ligne\n\n${lignes.join('\n')}${comptes.length > 40 ? '\n…' : ''}`;
+      }
+      case '/quota': {
+        // Un revendeur : le sien, quoi qu'il écrive après.
+        if (revendeur) {
+          const r = ag.base.revendeur(acteur.id);
+          return texteQuota(ag.vueRevendeur(r));
+        }
+        const tous = ag.base.d.revendeurs;
+        if (a[0]) {
+          const n = a[0].toLowerCase();
+          const r = tous.find((x) => x.nom.toLowerCase() === n);
+          if (!r) return `Revendeur introuvable : ${a[0]}`;
+          return texteQuota(ag.vueRevendeur(r));
+        }
+        if (!tous.length) return 'Aucun revendeur.';
+        const lignes = tous.slice(0, 40).map((r) => resumeQuota(ag.vueRevendeur(r)));
+        return `${tous.length} revendeur(s)\n\n${lignes.join('\n')}${tous.length > 40 ? '\n…' : ''}\n\nDétail : /quota nom`;
       }
       default:
         return `Commande inconnue.\n\n${revendeur ? AIDE_REVENDEUR : AIDE}`;

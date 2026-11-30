@@ -279,6 +279,8 @@ textarea.entree { height: auto; min-height: 110px; padding: 10px 12px; resize: v
 .limite { margin-bottom: 14px; }
 .limite-tete { display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 6px; }
 .limite-tete span { color: var(--texte-3); }
+.limite-tete .reste-ok { color: var(--vert); font-weight: 600; }
+.limite-tete .reste-zero { color: var(--rouge); font-weight: 600; }
 
 /* --- Comptes -------------------------------------------------------------- */
 .barre-outils { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 14px; }
