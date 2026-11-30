@@ -1012,7 +1012,7 @@
         </ol>
         <div class="champ"><label>${en ? 'Bot token' : 'Jeton du robot'}</label><input class="entree mono" name="telegram.jeton" type="password" autocomplete="off" value="${esc(tg.jeton || '')}" placeholder="123456789:AAE…"></div>
         <div class="section-titre">${en ? 'Linked chats (only these are obeyed)' : 'Discussions liées (seules elles sont obéies)'}</div>
-        ${(tg.discussions || []).length ? `<div class="services">${tg.discussions.map((x) => `<div class="service"><span><span class="point ok"></span>${esc(x.nom)} <span class="muet petit">${fmtDate(x.depuis, false)}</span></span><button class="btn petit danger" type="button" data-action="telegram-delier" data-id="${x.id}">${t('Supprimer')}</button></div>`).join('')}</div>` : `<p class="petit muet">${en ? 'None yet.' : 'Aucune pour le moment.'}</p>`}
+        ${(tg.discussions || []).length ? `<div class="services">${tg.discussions.map((x) => `<div class="service"><span><span class="point ok"></span>${esc(x.nom)} <span class="muet petit">${x.role === 'revendeur' ? (en ? 'reseller' : 'revendeur') : 'admin'} · ${fmtDate(x.depuis, false)}</span></span><button class="btn petit danger" type="button" data-action="telegram-delier" data-id="${x.id}">${t('Supprimer')}</button></div>`).join('')}</div>` : `<p class="petit muet">${en ? 'None yet.' : 'Aucune pour le moment.'}</p>`}
         <div class="encart petit">/client nom motdepasse jours [appareils] [Go] · /test heures · /revendeur nom motdepasse comptes jours · /prolonger nom jours · /supprimer nom · /fiche nom · /liste</div>
       </div></div>`;
     } else if (S.onglet === 'maintenance') {
@@ -1140,6 +1140,12 @@
           <div class="champ"><label>${t('Langue')}</label><select class="entree" id="choix-langue"><option value="fr" ${langue === 'fr' ? 'selected' : ''}>Français</option><option value="en" ${langue === 'en' ? 'selected' : ''}>English</option></select></div>
           <div class="champ"><label>${t('Thème')}</label><select class="entree" id="choix-theme"><option value="auto" ${theme === 'auto' ? 'selected' : ''}>${t('Automatique')}</option><option value="light" ${theme === 'light' ? 'selected' : ''}>${t('Clair')}</option><option value="dark" ${theme === 'dark' ? 'selected' : ''}>${t('Sombre')}</option></select></div>
         </div><p class="petit muet">CORRIDOR ${esc(S.profil.version)}</p></div></div>
+        ${S.profil.telegram ? `<div class="carte"><div class="carte-tete"><h3>🤖 ${langue === 'en' ? 'Telegram bot' : 'Robot Telegram'}</h3>${S.profil.telegram.lie ? `<span class="badge b-actif">${langue === 'en' ? 'linked' : 'lié'}</span>` : ''}</div><div class="carte-corps">
+          <p class="petit muet">${langue === 'en' ? 'Create your customers and trials from Telegram, with the same limits as here.' : 'Créez vos clients et vos tests depuis Telegram, avec les mêmes limites qu’ici.'}</p>
+          <p class="petit">${langue === 'en' ? 'Send to' : 'Envoyez à'} <b>${esc(S.profil.telegram.robot || (langue === 'en' ? 'the bot' : 'le robot'))}</b> :</p>
+          <div class="kv"><span>${langue === 'en' ? 'Link' : 'Liaison'}</span><code>/lier ${esc(S.profil.telegram.code)}</code><button class="btn petit" type="button" data-copie-lier="/lier ${esc(S.profil.telegram.code)}">${I.copie}</button></div>
+          <p class="petit muet">/client nom motdepasse jours [appareils] [Go] · /test heures · /prolonger nom jours · /supprimer nom · /fiche nom · /liste</p>
+        </div></div>` : ''}
       </div>`;
     $('#form-mdp').addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -1152,6 +1158,8 @@
       return null;
     });
     $('#choix-langue').addEventListener('change', (e) => { langue = e.target.value; ecrireLocal('corridor.langue', langue); afficherCoquille(); aller('moi'); });
+    const lier = $('[data-copie-lier]');
+    if (lier) lier.addEventListener('click', () => copier(lier.dataset.copieLier));
     $('#choix-theme').addEventListener('change', (e) => { ecrireLocal('corridor.theme', e.target.value); appliquerTheme(); });
   }
 

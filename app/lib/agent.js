@@ -525,6 +525,12 @@ class Agent {
       protocolesPermis: r ? r.protocoles : R.PROTOCOLES,
       revendeur: r ? this.vueRevendeur(r) : null,
       testsHeuresMax: g.tests.heuresMax,
+      // Robot Telegram : un revendeur s'y lie avec son propre code.
+      telegram: r && g.telegram.jeton ? {
+        robot: g.telegram.nom ? `@${g.telegram.nom}` : null,
+        code: this.telegram.codeRevendeur(r),
+        lie: (g.telegram.discussions || []).some((x) => x.revendeur === r.id),
+      } : null,
       simulation: SIMULATION,
     };
   }
@@ -1105,6 +1111,8 @@ class Agent {
     if (p.avecComptes) for (const c of comptes) this.supprimerCompte(c, this.qui(acteur));
     else for (const c of comptes) c.revendeur = null;
     this.base.d.revendeurs = this.base.d.revendeurs.filter((x) => x.id !== r.id);
+    // Ses discussions Telegram ne commandent plus rien.
+    this.base.reglages.telegram.discussions = (this.base.reglages.telegram.discussions || []).filter((x) => x.revendeur !== r.id);
     this.base.noter(this.qui(acteur), 'revendeur_supprime',
       `Revendeur « ${r.nom} » supprimé, ${comptes.length} compte(s) ${p.avecComptes ? 'supprimé(s)' : 'repris par l\'administrateur'}`, null);
     this.base.sauverMaintenant();

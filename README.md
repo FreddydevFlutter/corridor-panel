@@ -47,7 +47,9 @@ liens V2Ray.
 - **Robot Telegram** de l'administrateur : `/client`, `/test`, `/revendeur`,
   `/prolonger`, `/supprimer`, `/fiche`, `/liste`, sans ouvrir le panel. Jeton
   de @BotFather dans **Serveur > Telegram** ; seules les discussions liées par
-  un code à 6 chiffres sont obéies ; aucun port à ouvrir.
+  un code à 6 chiffres sont obéies ; aucun port à ouvrir. Les **revendeurs**
+  s'y lient avec leur propre code (**Mon compte**) et n'ont que leurs droits :
+  leurs comptes, leurs limites, pas de `/revendeur`.
 - **Anti-robots** : une adresse qui rate trop de mots de passe SSH est
   bloquée sur le port SSH direct (jamais les clients qui passent par
   payload, SSL ou CDN).

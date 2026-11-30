@@ -26,6 +26,9 @@ const AIDE = [
   'Mot de passe « - » : automatique. Go 0 : illimité.',
 ].join('\n');
 
+// Un revendeur ne crée pas de revendeur.
+const AIDE_REVENDEUR = AIDE.split('\n').filter((l) => !l.startsWith('/revendeur')).join('\n');
+
 function appel(jeton, methode, params) {
   return new Promise((ok, ko) => {
     const corps = JSON.stringify(params || {});
@@ -94,6 +97,13 @@ class Telegram {
   }
 
   async boucle() {
+    // Le nom du robot, montré aux revendeurs dans leur panel.
+    appel(this.jetonEnCours, 'getMe', {}).then((moi) => {
+      if (this.g.nom !== moi.username) {
+        this.g.nom = moi.username;
+        this.agent.base.marquer();
+      }
+    }).catch(() => {});
     while (this.jetonEnCours) {
       const jeton = this.jetonEnCours;
       try {
@@ -117,23 +127,49 @@ class Telegram {
       .catch((e) => journal.alerte('telegram (envoi) :', e.message));
   }
 
+  // Code de liaison d'un revendeur (dans son panel, Mon compte).
+  codeRevendeur(r) {
+    if (!r.codeTelegram) {
+      r.codeTelegram = String(crypto.randomInt(100000, 999999));
+      this.agent.base.marquer();
+    }
+    return r.codeTelegram;
+  }
+
   async message(jeton, m) {
     const chat = m.chat.id;
     const qui = m.from && (m.from.username ? `@${m.from.username}` : m.from.first_name) || String(chat);
     const [cmd, ...a] = m.text.trim().split(/\s+/);
     const commande = cmd.toLowerCase().replace(/@.*$/, '');
-    const lie = (this.g.discussions || []).some((d) => d.id === chat);
-    if (!lie) {
-      if (commande === '/lier' && a[0] && a[0] === this.code()) {
-        this.g.discussions = [...(this.g.discussions || []), { id: chat, nom: qui, depuis: Date.now() }];
-        this.g.code = ''; // un nouveau code pour la prochaine liaison
-        this.agent.base.noter('systeme', 'telegram', `Robot Telegram lié à ${qui}`);
-        this.agent.base.sauverMaintenant();
-        return this.repondre(jeton, chat, `✅ Discussion liée à ${this.agent.base.reglages.marque.nom}.\n\n${AIDE}`);
+    const base = this.agent.base;
+    const d = (this.g.discussions || []).find((x) => x.id === chat);
+    if (!d) {
+      if (commande === '/lier' && a[0]) {
+        // Le code de l'administrateur, ou celui d'un revendeur (son panel).
+        const r = a[0] !== this.code() ? base.d.revendeurs.find((x) => x.codeTelegram && x.codeTelegram === a[0]) : null;
+        if (a[0] === this.code() || r) {
+          const lien = { id: chat, nom: qui, depuis: Date.now(), role: r ? 'revendeur' : 'admin', ...(r ? { revendeur: r.id } : {}) };
+          this.g.discussions = [...(this.g.discussions || []).filter((x) => x.id !== chat), lien];
+          if (r) r.codeTelegram = '';
+          else this.g.code = ''; // un nouveau code pour la prochaine liaison
+          base.noter('systeme', 'telegram', `Robot Telegram lié à ${qui}${r ? ` (revendeur ${r.nom})` : ' (administrateur)'}`, r ? r.id : null);
+          base.sauverMaintenant();
+          return this.repondre(jeton, chat, `✅ Discussion liée à ${base.reglages.marque.nom}${r ? ` (revendeur ${r.nom})` : ''}.\n\n${r ? AIDE_REVENDEUR : AIDE}`);
+        }
       }
-      return this.repondre(jeton, chat, 'Ce robot n\'obéit qu\'à son administrateur. Envoyez « /lier CODE » avec le code affiché dans le panel (Serveur > Telegram).');
+      return this.repondre(jeton, chat, 'Ce robot n\'obéit qu\'aux comptes liés. Envoyez « /lier CODE » avec le code de votre panel (administrateur : Serveur > Telegram ; revendeur : Mon compte).');
     }
-    const acteur = { role: 'admin', id: 0, nom: `telegram ${qui}` };
+    let acteur = { role: 'admin', id: 0, nom: `telegram ${qui}` };
+    if (d.role === 'revendeur') {
+      const r = base.revendeur(d.revendeur);
+      if (!r) {
+        this.g.discussions = this.g.discussions.filter((x) => x.id !== chat);
+        base.sauverMaintenant();
+        return this.repondre(jeton, chat, 'Ce compte revendeur n\'existe plus : discussion retirée.');
+      }
+      // Les mêmes droits que dans son panel : ses comptes et ses limites.
+      acteur = { role: 'revendeur', id: r.id, nom: r.nom };
+    }
     try {
       const texte = await this.executer(acteur, commande, a);
       return this.repondre(jeton, chat, texte);
@@ -145,24 +181,28 @@ class Telegram {
   async executer(acteur, commande, a) {
     const ag = this.agent;
     const mdp = (x) => (x && x !== '-' ? x : undefined);
+    const revendeur = acteur.role === 'revendeur';
+    // Un revendeur : les protocoles par défaut de ses droits (comme son panel).
+    const protocoles = revendeur ? undefined : ['ssh', 'v2ray', 'udp', 'zivpn'];
     switch (commande) {
       case '/start':
       case '/aide':
       case '/help':
-        return AIDE;
+        return revendeur ? AIDE_REVENDEUR : AIDE;
       case '/client': {
         if (a.length < 3) return 'Usage : /client nom motdepasse jours [appareils] [Go]';
         const r = ag.creerCompte(acteur, {
           nom: a[0], motDePasse: mdp(a[1]), jours: Number(a[2]), appareils: Number(a[3] || 1), quotaGo: Number(a[4] || 0),
-          protocoles: ['ssh', 'v2ray', 'udp', 'zivpn'],
+          protocoles,
         });
         return r.fiche.texte;
       }
       case '/test': {
-        const r = ag.creerCompte(acteur, { heures: Number(a[0] || 2), protocoles: ['ssh', 'v2ray', 'udp', 'zivpn'] }, true);
+        const r = ag.creerCompte(acteur, { heures: Number(a[0] || 2), protocoles }, true);
         return r.fiche.texte;
       }
       case '/revendeur': {
+        if (revendeur) return '⛔ Réservé à l\'administrateur.';
         if (a.length < 4) return 'Usage : /revendeur nom motdepasse comptes jours';
         const r = ag.creerRevendeur(acteur, {
           nom: a[0], motDePasse: mdp(a[1]), limiteComptes: Number(a[2]), jours: Number(a[3]), protocoles: ['ssh', 'v2ray', 'udp', 'zivpn'],
@@ -186,9 +226,9 @@ class Telegram {
         return `${comptes.length} compte(s), ${comptes.filter((c) => c.enLigne).length} en ligne\n\n${lignes.join('\n')}${comptes.length > 40 ? '\n…' : ''}`;
       }
       default:
-        return `Commande inconnue.\n\n${AIDE}`;
+        return `Commande inconnue.\n\n${revendeur ? AIDE_REVENDEUR : AIDE}`;
     }
   }
 }
 
-module.exports = { Telegram, AIDE, appel };
+module.exports = { Telegram, AIDE, AIDE_REVENDEUR, appel };
