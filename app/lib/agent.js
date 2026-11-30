@@ -599,7 +599,7 @@ class Agent {
     const parDefaut = permis.filter((x) => x === 'ssh' || x === 'v2ray');
     const champs = {
       motDePasse: p.motDePasse ? R.motDePasse(p.motDePasse) : motDePasseAleatoire(8),
-      appareils: R.entier(p.appareils ?? 1, 1, 100, 'Appareils'),
+      appareils: R.entier(p.appareils ?? 1, 1, 10000, 'Appareils'),
       quotaOctets: R.quota(p.quotaGo),
       protocoles: R.protocoles(p.protocoles, parDefaut.length ? parDefaut : permis),
       note: R.texteCourt(p.note),
@@ -692,7 +692,7 @@ class Agent {
     const c = this.compteGerable(acteur, p.nom);
     const r = this.revendeurDe(acteur);
     const nouveau = {
-      appareils: p.appareils !== undefined ? R.entier(p.appareils, 1, 100, 'Appareils') : c.appareils,
+      appareils: p.appareils !== undefined ? R.entier(p.appareils, 1, 10000, 'Appareils') : c.appareils,
       quotaOctets: p.quotaGo !== undefined ? R.quota(p.quotaGo) : c.quotaOctets,
       protocoles: p.protocoles !== undefined ? R.protocoles(p.protocoles) : c.protocoles,
     };

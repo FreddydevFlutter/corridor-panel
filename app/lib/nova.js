@@ -52,7 +52,7 @@ function lignes(contenu) {
       motDePasse: motDePasse || '',
       fin: fin || '',
       expire, // null : sans fin
-      appareils: Math.max(1, Math.min(100, Number(appareils) || 1)),
+      appareils: Math.max(1, Math.min(10000, Number(appareils) || 1)),
       quotaOctets: Number(go) > 0 ? Math.round(Number(go) * GO) : null,
       utilise: /^\d+$/.test(deja || '') ? Number(deja) : 0,
     };

@@ -587,7 +587,7 @@
           ${test
     ? `<div class="champ"><label>${t('Durée (heures)')}</label><input class="entree" name="heures" type="number" min="1" max="${S.profil.testsHeuresMax}" value="2"></div>`
     : `<div class="champ"><label>${t('Durée (jours)')}</label><input class="entree" name="jours" type="number" min="1" max="3650" value="30"></div>`}
-          <div class="champ"><label>${t('Appareils')}</label><input class="entree" name="appareils" type="number" min="1" max="100" value="1"></div>
+          <div class="champ"><label>${t('Appareils')}</label><input class="entree" name="appareils" type="number" min="1" max="10000" value="1"></div>
           <div class="champ"><label>${t('Data (Go)')}</label><input class="entree" name="quotaGo" type="number" min="0" step="0.5" placeholder="∞"><span class="aide">${t('vide ou 0 : illimitée')}</span></div>
         </div>
         ${!test ? '<div class="raccourcis">' + [7, 15, 30, 60, 90].map((j) => `<button type="button" class="btn petit" data-jours="${j}">${j} ${langue === 'en' ? 'd' : 'j'}</button>`).join('') + '</div>' : ''}
@@ -702,7 +702,7 @@
       corps: `<form id="form-modif">
         <div class="champ"><label>${t('Nouveau mot de passe')}</label><div class="ligne-champ"><input class="entree mono" name="motDePasse" placeholder="${esc(c.motDePasse)}" maxlength="64"><button type="button" class="btn icone" data-generer>${I.relance}</button></div></div>
         <div class="grille-2">
-          <div class="champ"><label>${t('Appareils')}</label><input class="entree" name="appareils" type="number" min="1" max="100" value="${c.appareils}"></div>
+          <div class="champ"><label>${t('Appareils')}</label><input class="entree" name="appareils" type="number" min="1" max="10000" value="${c.appareils}"></div>
           <div class="champ"><label>${t('Data (Go)')}</label><input class="entree" name="quotaGo" type="number" min="0" step="0.5" value="${c.quotaOctets ? +(c.quotaOctets / GO).toFixed(2) : ''}" placeholder="∞"></div>
         </div>
         ${admin() ? `<div class="champ"><label>${t('Date de fin')}</label><input class="entree" name="expire" type="datetime-local" value="${enDate(c.expire)}"></div>` : ''}
