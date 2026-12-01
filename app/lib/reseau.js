@@ -58,6 +58,72 @@ function interfaceParDefaut() {
   return m ? m[1] : null;
 }
 
+// Masque hexadécimal des n premiers processeurs, au format de rps_cpus
+// (groupes de 32 bits séparés par des virgules).
+function masqueCpu(n) {
+  const hex = ((1n << BigInt(n)) - 1n).toString(16);
+  const groupes = [];
+  for (let i = hex.length; i > 0; i -= 8) groupes.unshift(hex.slice(Math.max(0, i - 8), i));
+  return groupes.join(',');
+}
+
+function lire(f) {
+  try {
+    return fs.readFileSync(f, 'utf8').trim();
+  } catch {
+    return null;
+  }
+}
+
+function ecrireSiDifferent(f, valeur, compare = (a, b) => a === b) {
+  const avant = lire(f);
+  if (avant === null || compare(avant, String(valeur))) return;
+  try {
+    fs.writeFileSync(f, String(valeur));
+  } catch (e) {
+    journal.alerte(`réseau : ${f} :`, e.message);
+  }
+}
+
+// Carte réseau d'un VPS : souvent une seule file. Tout le travail réseau
+// tombait alors sur un seul processeur (mesuré sur un VPS à 6 processeurs :
+// 45 Mbit/s reçus et 10 % de pertes, puis 116 Mbit/s sans perte une fois
+// réparti). RPS/RFS répartit les paquets reçus sur tous les processeurs.
+// La file « fq » va avec BBR : default_qdisc ne change pas une carte déjà
+// montée au démarrage, qui garde fq_codel.
+function optimiserCarte(iface) {
+  if (!iface || !/^[\w.-]+$/.test(iface)) return;
+  const dossier = `/sys/class/net/${iface}/queues`;
+  let files = [];
+  try {
+    files = fs.readdirSync(dossier);
+  } catch {
+    return;
+  }
+  const rx = files.filter((f) => f.startsWith('rx-'));
+  const tx = files.filter((f) => f.startsWith('tx-'));
+  const n = require('os').cpus().length;
+  if (n > 1 && rx.length) {
+    const masque = masqueCpu(Math.min(n, 1024));
+    // Comparer sans les zéros de tête : le noyau peut écrire « 00,0000003f ».
+    const memeMasque = (a, b) => a.replace(/[,]/g, '').replace(/^0+/, '') === b.replace(/[,]/g, '').replace(/^0+/, '');
+    ecrireSiDifferent('/proc/sys/net/core/rps_sock_flow_entries', 32768, (a) => Number(a) >= 32768);
+    for (const q of rx) {
+      ecrireSiDifferent(`${dossier}/${q}/rps_cpus`, masque, memeMasque);
+      ecrireSiDifferent(`${dossier}/${q}/rps_flow_cnt`, Math.floor(32768 / rx.length));
+    }
+  }
+  // Une seule file d'envoi : la racine est une vraie file, on la remplace par
+  // fq si BBR est actif (plusieurs files : « mq », on n'y touche pas).
+  if (tx.length === 1 && lire('/proc/sys/net/ipv4/tcp_congestion_control') === 'bbr') {
+    const q = executer('tc', ['qdisc', 'show', 'dev', iface], { silencieux: true });
+    if (q.code === 0 && !/^qdisc fq\s/m.test(q.sortie)) {
+      const r = executer('tc', ['qdisc', 'replace', 'dev', iface, 'root', 'fq'], { silencieux: true });
+      if (r.code === 0) journal.info(`réseau : file fq sur ${iface} (avec BBR)`);
+    }
+  }
+}
+
 function restaurer(outil, texte) {
   const r = executer(`${outil}-restore`, ['--noflush', '-w', '5'], { entree: texte, silencieux: true });
   if (r.code !== 0) {
@@ -131,6 +197,11 @@ function appliquer(reglages) {
   if (restaurer('ip6tables', reglesFiltre(reglages, true))) saut('ip6tables', 'filter', 'OUTPUT', SAUT_FILTRE);
 
   const iface = interfaceParDefaut();
+  try {
+    optimiserCarte(iface);
+  } catch (e) {
+    journal.alerte('réseau : réglage de la carte :', e.message);
+  }
   const plages = plagesUdp(reglages.modules);
   const l = ['*nat', ':CORRIDOR_UDP - [0:0]'];
   if (iface) {

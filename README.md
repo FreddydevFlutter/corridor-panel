@@ -65,6 +65,9 @@ liens V2Ray.
 - **Sauvegarde** chaque jour (14 gardées), téléchargement et restauration
   dans le panel.
 - Certificat **Let's Encrypt** sans arrêter le service, renouvelé tout seul.
+- **Réseau** : BBR avec la file `fq`, et les paquets reçus répartis sur tous
+  les processeurs (RPS/RFS) quand la carte du VPS n'a qu'une file ; l'agent
+  le remet à chaque démarrage.
 
 ## Installer
 

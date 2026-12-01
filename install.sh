@@ -331,6 +331,13 @@ modprobe tcp_bbr 2>/dev/null || true
   echo "net.ipv4.tcp_keepalive_probes = 5"
   echo "net.core.rmem_max = 16777216"
   echo "net.core.wmem_max = 16777216"
+  # Carte à une seule file : les paquets sont répartis sur les processeurs
+  # (RPS/RFS, posé par l'agent) ; plus de travail par tour et une file
+  # d'attente plus longue pour ne pas en jeter.
+  echo "net.core.netdev_max_backlog = 16384"
+  echo "net.core.netdev_budget = 600"
+  echo "net.core.netdev_budget_usecs = 8000"
+  echo "net.core.rps_sock_flow_entries = 32768"
   if grep -qw bbr /proc/sys/net/ipv4/tcp_available_congestion_control 2>/dev/null; then
     echo "net.core.default_qdisc = fq"
     echo "net.ipv4.tcp_congestion_control = bbr"
