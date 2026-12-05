@@ -134,6 +134,29 @@ function appel(jeton, methode, params) {
   });
 }
 
+// Menu des commandes proposé par Telegram quand on tape « / » (setMyCommands).
+// Toutes les discussions : celles d'un revendeur ; l'administrateur a en plus
+// les siennes, sur ses discussions liées.
+const COMMANDES_REVENDEUR = [
+  ['client', 'Créer un compte : nom motdepasse jours [appareils] [Go]'],
+  ['test', 'Créer un compte de test : [heures]'],
+  ['prolonger', 'Prolonger un compte : nom jours'],
+  ['supprimer', 'Supprimer un compte : nom'],
+  ['fiche', 'Fiche et liens d\'un compte : nom'],
+  ['liste', 'Liste des comptes'],
+  ['quota', 'Ce qui vous reste : comptes, appareils, data'],
+  ['aide', 'Toutes les commandes'],
+  ['lier', 'Lier cette discussion : code du panel'],
+];
+const COMMANDES_ADMIN = [
+  ...COMMANDES_REVENDEUR.slice(0, 6),
+  ['revendeur', 'Créer un revendeur : nom motdepasse comptes jours [appareils] [Go]'],
+  ['limites', 'Limites d\'un revendeur : nom comptes [appareils] [Go]'],
+  ['quota', 'Quotas des revendeurs : [nom]'],
+  ['aide', 'Toutes les commandes'],
+];
+const enCommandes = (l) => l.map(([command, description]) => ({ command, description }));
+
 class Telegram {
   constructor(agent) {
     this.agent = agent;
@@ -172,6 +195,19 @@ class Telegram {
     }
   }
 
+  // Envoie à Telegram le menu des commandes : celui du revendeur pour toutes
+  // les discussions, celui de l'administrateur pour ses discussions liées.
+  async publierMenu(jeton) {
+    try {
+      await appel(jeton, 'setMyCommands', { commands: enCommandes(COMMANDES_REVENDEUR) });
+      for (const d of (this.g.discussions || []).filter((x) => x.role !== 'revendeur')) {
+        await appel(jeton, 'setMyCommands', { commands: enCommandes(COMMANDES_ADMIN), scope: { type: 'chat', chat_id: d.id } });
+      }
+    } catch (e) {
+      journal.alerte('telegram : menu des commandes :', e.message);
+    }
+  }
+
   async boucle() {
     // Le nom du robot, montré aux revendeurs dans leur panel.
     this.etat = 'démarrage';
@@ -181,6 +217,7 @@ class Telegram {
         this.g.nom = moi.username;
         this.agent.base.marquer();
       }
+      return this.publierMenu(this.jetonEnCours);
     }).catch(() => {});
     while (this.jetonEnCours) {
       const jeton = this.jetonEnCours;
@@ -242,6 +279,7 @@ class Telegram {
           else this.g.code = ''; // un nouveau code pour la prochaine liaison
           base.noter('systeme', 'telegram', `Robot Telegram lié à ${qui}${r ? ` (revendeur ${r.nom})` : ' (administrateur)'}`, r ? r.id : null);
           base.sauverMaintenant();
+          if (!r) this.publierMenu(jeton); // le menu de l'administrateur sur cette discussion
           return this.repondre(jeton, chat, `✅ Discussion liée à ${base.reglages.marque.nom}${r ? ` (revendeur ${r.nom})` : ''}.\n\n${r ? AIDE_REVENDEUR : AIDE}`);
         }
       }
