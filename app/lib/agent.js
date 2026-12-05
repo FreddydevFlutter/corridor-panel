@@ -414,10 +414,13 @@ class Agent {
 
   vueRevendeur(r) {
     const enLigne = new Map([...this.sessions].map(([n, l]) => [n, l.length]));
+    const parent = r.parent ? this.base.revendeur(r.parent) : null;
     return {
       id: r.id,
       nom: r.nom,
-      etat: R.etatRevendeur(r),
+      etat: R.etatRevendeur(r, Date.now(), this.base),
+      parent: parent ? { id: parent.id, nom: parent.nom } : null,
+      creerRevendeurs: !!r.creerRevendeurs,
       bloque: !!r.bloque,
       expire: r.expire || null,
       limiteComptes: r.limiteComptes,
@@ -524,6 +527,9 @@ class Agent {
       modules: g.modules,
       protocolesPermis: r ? r.protocoles : R.PROTOCOLES,
       revendeur: r ? this.vueRevendeur(r) : null,
+      // Sous-revendeurs : l'onglet Revendeurs s'ouvre au revendeur qui peut en créer ou en a.
+      peutCreerRevendeurs: r ? !!r.creerRevendeurs : true,
+      sousRevendeurs: r ? this.base.sousRevendeursDe(r.id).length : this.base.d.revendeurs.length,
       testsHeuresMax: g.tests.heuresMax,
       // Robot Telegram : un revendeur s'y lie avec son propre code.
       telegram: r && g.telegram.jeton ? {
@@ -706,6 +712,16 @@ class Agent {
       protocoles: p.protocoles !== undefined ? R.protocoles(p.protocoles) : c.protocoles,
     };
     if (r) R.verifierRevendeur(r, this.base, nouveau, c);
+    // Fin du compte : « dans N jours » ou une date précise, pour l'administrateur
+    // comme pour le revendeur (dans sa durée maximale par compte).
+    let fin = null;
+    if (p.finJours !== undefined && p.finJours !== null && p.finJours !== '') {
+      fin = Date.now() + R.entier(p.finJours, 1, 3650, 'Fin dans (jours)') * JOUR;
+    } else if (p.expire !== undefined && p.expire !== null && p.expire !== '') {
+      fin = Number(p.expire);
+      if (!Number.isFinite(fin) || fin < 0) throw new ErreurCorridor('Date de fin invalide.');
+    }
+    if (fin !== null && r) R.verifierFinCompte(r, fin);
     const mdp = p.motDePasse ? R.motDePasse(p.motDePasse) : null;
     const zivpn = nouveau.protocoles.includes('zivpn');
     if (zivpn && !udp.motDePasseZivpnLibre(this.base, c.nom, mdp || c.motDePasse)) {
@@ -724,13 +740,11 @@ class Agent {
     if (nouveau.protocoles.join() !== c.protocoles.join()) changes.push(`protocoles ${nouveau.protocoles.join(', ')}`);
     Object.assign(c, nouveau);
     if (p.note !== undefined) c.note = R.texteCourt(p.note);
+    if (fin !== null && fin !== c.expire) {
+      c.expire = fin;
+      changes.push(`fin le ${dateFr(fin)}`);
+    }
     if (acteur.role !== 'revendeur') {
-      if (p.expire !== undefined && p.expire !== null && p.expire !== '') {
-        const t = Number(p.expire);
-        if (!Number.isFinite(t) || t < 0) throw new ErreurCorridor('Date de fin invalide.');
-        c.expire = t;
-        changes.push(`fin le ${dateFr(t)}`);
-      }
       if (p.revendeur !== undefined) {
         const rv = p.revendeur ? this.base.revendeur(p.revendeur) : null;
         if (p.revendeur && !rv) throw new ErreurCorridor('Revendeur introuvable.');
@@ -1027,6 +1041,7 @@ class Agent {
       dureeMaxJours: val('dureeMaxJours', (v) => (v === '' || v === null || Number(v) === 0 ? null : R.entier(v, 1, 3650, 'Durée maximale')), null),
       protocoles: val('protocoles', (v) => R.protocoles(v), ['ssh', 'v2ray']),
       tests: val('tests', (v) => !!v, true),
+      creerRevendeurs: val('creerRevendeurs', (v) => !!v, true),
       note: val('note', (v) => R.texteCourt(v, 300), ''),
     };
     if (p.quotaGo !== undefined) r.quotaOctets = R.quota(p.quotaGo);
@@ -1034,28 +1049,49 @@ class Agent {
     return r;
   }
 
-  listeRevendeurs() {
-    return { revendeurs: this.base.d.revendeurs.map((r) => this.vueRevendeur(r)) };
+  // L'administrateur voit tous les revendeurs ; un revendeur, ses sous-revendeurs.
+  listeRevendeurs(acteur) {
+    const parent = acteur ? this.revendeurDe(acteur) : null;
+    const liste = parent ? this.base.sousRevendeursDe(parent.id) : this.base.d.revendeurs;
+    return { revendeurs: liste.map((r) => this.vueRevendeur(r)) };
+  }
+
+  // Le journal d'une action sur un sous-revendeur va aussi à son parent.
+  revJournal(acteur, r) {
+    const parent = this.revendeurDe(acteur);
+    return parent ? parent.id : r.id;
   }
 
   creerRevendeur(acteur, p) {
+    const parent = this.revendeurDe(acteur);
+    if (parent && !parent.creerRevendeurs) {
+      throw new ErreurCorridor(`Vous ne pouvez pas créer de revendeurs : demandez-le à ${parent.parent ? 'votre revendeur' : 'l\'administrateur'}.`, 403);
+    }
     const nom = this.nomPanel(p.nom);
     const mdp = String(p.motDePasse || '') || motDePasseAleatoire(10);
     if (mdp.length < 6) throw new ErreurCorridor('Mot de passe du revendeur : 6 caractères au moins.');
     const jours = p.jours === '' || p.jours === undefined || p.jours === null || Number(p.jours) === 0 ? null : R.entier(p.jours, 1, 3650, 'Validité (jours)');
+    // Un sous-revendeur ne crée pas d'autres revendeurs, sauf si son parent le lui permet.
+    const limites = this.lireRevendeur(p, parent
+      ? { creerRevendeurs: false, tests: !!parent.tests, protocoles: parent.protocoles.slice(), dureeMaxJours: parent.dureeMaxJours || null }
+      : {});
+    const expire = jours ? Date.now() + jours * JOUR : null;
+    if (parent) R.verifierSousRevendeur(parent, this.base, { ...limites, expire });
     const r = {
       id: this.base.nouvelId(),
       nom,
       hash: empreinte(mdp),
       ver: 1,
       bloque: false,
-      expire: jours ? Date.now() + jours * JOUR : null,
+      expire,
       consommeSupprimes: 0,
       cree: Date.now(),
-      ...this.lireRevendeur(p),
+      parent: parent ? parent.id : null,
+      ...limites,
     };
     this.base.d.revendeurs.push(r);
-    this.base.noter(this.qui(acteur), 'revendeur_cree', `Revendeur « ${nom} » : ${r.limiteComptes} compte(s), ${jours ? `${jours} j` : 'sans fin'}`, r.id);
+    this.base.noter(this.qui(acteur), 'revendeur_cree',
+      `${parent ? 'Sous-revendeur' : 'Revendeur'} « ${nom} » : ${r.limiteComptes} compte(s), ${jours ? `${jours} j` : 'sans fin'}`, this.revJournal(acteur, r));
     this.base.sauverMaintenant();
     return { revendeur: this.vueRevendeur(r), motDePasse: mdp };
   }
@@ -1066,39 +1102,59 @@ class Agent {
     return r;
   }
 
+  // Le revendeur que l'acteur peut gérer : tous pour l'administrateur, ses
+  // sous-revendeurs directs pour un revendeur.
+  revendeurGerable(acteur, id) {
+    const r = this.revendeurParId(id);
+    const parent = this.revendeurDe(acteur);
+    if (parent && r.parent !== parent.id) throw new ErreurCorridor('Revendeur introuvable.', 404);
+    return r;
+  }
+
   modifierRevendeur(acteur, p) {
-    const r = this.revendeurParId(p.id);
-    Object.assign(r, this.lireRevendeur(p, r));
-    if (p.expire !== undefined) {
-      r.expire = p.expire === null || p.expire === '' ? null : Number(p.expire);
+    const r = this.revendeurGerable(acteur, p.id);
+    const parent = this.revendeurDe(acteur);
+    const limites = this.lireRevendeur(p, r);
+    let expire = r.expire || null;
+    if (p.finJours !== undefined && p.finJours !== null && p.finJours !== '') {
+      expire = Date.now() + R.entier(p.finJours, 1, 3650, 'Fin dans (jours)') * JOUR;
+    } else if (p.expire !== undefined) {
+      expire = p.expire === null || p.expire === '' ? null : Number(p.expire);
+      if (expire !== null && (!Number.isFinite(expire) || expire < 0)) throw new ErreurCorridor('Date de fin invalide.');
     }
+    if (parent) R.verifierSousRevendeur(parent, this.base, { ...limites, expire }, r);
+    if (p.motDePasse && String(p.motDePasse).length < 6) throw new ErreurCorridor('Mot de passe : 6 caractères au moins.');
+    Object.assign(r, limites);
+    r.expire = expire;
     if (p.motDePasse) {
-      if (String(p.motDePasse).length < 6) throw new ErreurCorridor('Mot de passe : 6 caractères au moins.');
       r.hash = empreinte(p.motDePasse);
       r.ver += 1;
     }
-    this.base.noter(this.qui(acteur), 'revendeur_modifie', `Revendeur « ${r.nom} » modifié${p.motDePasse ? ' (mot de passe changé)' : ''}`, r.id);
+    this.base.noter(this.qui(acteur), 'revendeur_modifie', `Revendeur « ${r.nom} » modifié${p.motDePasse ? ' (mot de passe changé)' : ''}`, this.revJournal(acteur, r));
     this.base.marquer();
     this.planifierSynchro();
     return { revendeur: this.vueRevendeur(r) };
   }
 
   prolongerRevendeur(acteur, p) {
-    const r = this.revendeurParId(p.id);
+    const r = this.revendeurGerable(acteur, p.id);
     const jours = R.entier(p.jours, 1, 3650, 'Jours');
-    r.expire = Math.max(Date.now(), r.expire || Date.now()) + jours * JOUR;
-    this.base.noter(this.qui(acteur), 'revendeur_prolonge', `Revendeur « ${r.nom} » : +${jours} j (fin le ${dateFr(r.expire)})`, r.id);
+    const expire = Math.max(Date.now(), r.expire || Date.now()) + jours * JOUR;
+    const parent = this.revendeurDe(acteur);
+    if (parent) R.verifierSousRevendeur(parent, this.base, { ...r, expire }, r);
+    r.expire = expire;
+    this.base.noter(this.qui(acteur), 'revendeur_prolonge', `Revendeur « ${r.nom} » : +${jours} j (fin le ${dateFr(r.expire)})`, this.revJournal(acteur, r));
     this.base.marquer();
     this.planifierSynchro();
     return { revendeur: this.vueRevendeur(r) };
   }
 
   bloquerRevendeur(acteur, p) {
-    const r = this.revendeurParId(p.id);
+    const r = this.revendeurGerable(acteur, p.id);
     r.bloque = !!p.bloque;
     if (r.bloque) r.ver += 1; // le revendeur bloqué est déconnecté
     this.base.noter(this.qui(acteur), r.bloque ? 'revendeur_bloque' : 'revendeur_debloque',
-      `Revendeur « ${r.nom} » ${r.bloque ? 'bloqué : ses comptes sont coupés' : 'débloqué : ses comptes reviennent'}`, r.id);
+      `Revendeur « ${r.nom} » ${r.bloque ? 'bloqué : ses comptes sont coupés' : 'débloqué : ses comptes reviennent'}`, this.revJournal(acteur, r));
     this.base.marquer();
     this.appliquerEtats();
     this.planifierSynchro();
@@ -1106,15 +1162,21 @@ class Agent {
   }
 
   supprimerRevendeur(acteur, p) {
-    const r = this.revendeurParId(p.id);
+    const r = this.revendeurGerable(acteur, p.id);
+    // Ses comptes et ses sous-revendeurs reviennent à celui qui l'a créé
+    // (l'administrateur pour un revendeur de premier niveau).
+    const parent = r.parent ? this.base.revendeur(r.parent) : null;
     const comptes = this.base.comptesDe(r.id);
     if (p.avecComptes) for (const c of comptes) this.supprimerCompte(c, this.qui(acteur));
-    else for (const c of comptes) c.revendeur = null;
+    else for (const c of comptes) c.revendeur = parent ? parent.id : null;
+    for (const x of this.base.sousRevendeursDe(r.id)) x.parent = parent ? parent.id : null;
+    // La data déjà consommée reste engagée chez le parent.
+    if (parent) parent.consommeSupprimes = (parent.consommeSupprimes || 0) + (r.consommeSupprimes || 0);
     this.base.d.revendeurs = this.base.d.revendeurs.filter((x) => x.id !== r.id);
     // Ses discussions Telegram ne commandent plus rien.
     this.base.reglages.telegram.discussions = (this.base.reglages.telegram.discussions || []).filter((x) => x.revendeur !== r.id);
     this.base.noter(this.qui(acteur), 'revendeur_supprime',
-      `Revendeur « ${r.nom} » supprimé, ${comptes.length} compte(s) ${p.avecComptes ? 'supprimé(s)' : 'repris par l\'administrateur'}`, null);
+      `Revendeur « ${r.nom} » supprimé, ${comptes.length} compte(s) ${p.avecComptes ? 'supprimé(s)' : `repris par ${parent ? parent.nom : 'l\'administrateur'}`}`, parent ? parent.id : null);
     this.base.sauverMaintenant();
     this.planifierSynchro();
     return { ok: true };
@@ -1638,12 +1700,13 @@ const ACTIONS = {
       return { bannis: this.robots.liste() };
     },
   },
-  'revendeurs.liste': { role: 'admin', f() { return this.listeRevendeurs(); } },
-  'revendeurs.creer': { role: 'admin', f(a, p) { return this.creerRevendeur(a, p); } },
-  'revendeurs.modifier': { role: 'admin', f(a, p) { return this.modifierRevendeur(a, p); } },
-  'revendeurs.prolonger': { role: 'admin', f(a, p) { return this.prolongerRevendeur(a, p); } },
-  'revendeurs.bloquer': { role: 'admin', f(a, p) { return this.bloquerRevendeur(a, p); } },
-  'revendeurs.supprimer': { role: 'admin', f(a, p) { return this.supprimerRevendeur(a, p); } },
+  // Un revendeur ne voit et ne gère que ses sous-revendeurs (revendeurGerable).
+  'revendeurs.liste': { role: 'tous', f(a) { return this.listeRevendeurs(a); } },
+  'revendeurs.creer': { role: 'tous', f(a, p) { return this.creerRevendeur(a, p); } },
+  'revendeurs.modifier': { role: 'tous', f(a, p) { return this.modifierRevendeur(a, p); } },
+  'revendeurs.prolonger': { role: 'tous', f(a, p) { return this.prolongerRevendeur(a, p); } },
+  'revendeurs.bloquer': { role: 'tous', f(a, p) { return this.bloquerRevendeur(a, p); } },
+  'revendeurs.supprimer': { role: 'tous', f(a, p) { return this.supprimerRevendeur(a, p); } },
   'admins.liste': { role: 'admin', f() { return this.listeAdmins(); } },
   'admins.creer': { role: 'admin', f(a, p) { return this.creerAdmin(a, p); } },
   'admins.supprimer': { role: 'admin', f(a, p) { return this.supprimerAdmin(a, p); } },

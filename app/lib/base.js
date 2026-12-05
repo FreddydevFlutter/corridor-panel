@@ -154,6 +154,9 @@ class Base {
       r.protocoles = Array.isArray(r.protocoles) ? r.protocoles : ['ssh', 'v2ray'];
       r.consommeSupprimes = Number(r.consommeSupprimes) || 0;
       r.ver = Number(r.ver) || 1;
+      // Sous-revendeurs : le revendeur qui l'a créé (null : l'administrateur).
+      r.parent = Number(r.parent) || null;
+      r.creerRevendeurs = r.creerRevendeurs !== false;
     }
     for (const a of v.admins) a.ver = Number(a.ver) || 1;
     return v;
@@ -232,6 +235,10 @@ class Base {
 
   adminParNom(nom) {
     return this.d.admins.find((a) => a.nom === nom) || null;
+  }
+
+  sousRevendeursDe(revendeurId) {
+    return this.d.revendeurs.filter((r) => r.parent === Number(revendeurId));
   }
 
   comptesDe(revendeurId) {

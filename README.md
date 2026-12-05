@@ -35,6 +35,17 @@ liens V2Ray.
   protocoles permis, durée maximale d'un compte, tests permis ou non, date
   de fin. Un revendeur bloqué ou expiré coupe ses comptes ; ils reviennent
   quand il est rétabli.
+- **Sous-revendeurs** : un revendeur crée ses propres revendeurs (onglet
+  **Sous-revendeurs** du panel) si l'administrateur le lui permet (« Peut
+  créer des sous-revendeurs », coché par défaut). Ce qu'il leur confie
+  (comptes, appareils, data) est pris sur ses limites, jamais plus que ce
+  qui lui reste ; protocoles, tests, durée maximale et date de fin ne
+  dépassent pas les siens. Il les modifie, prolonge, bloque ou supprime ;
+  leurs comptes lui reviennent à la suppression. Un revendeur bloqué ou
+  expiré arrête aussi ses sous-revendeurs et leurs comptes.
+- **Date de fin d'un compte** : l'administrateur comme le revendeur la
+  fixent dans **Modifier**, par une date précise ou « fin dans N jours » ;
+  pour le revendeur, dans sa durée maximale par compte.
 - **Lien de suivi** de chaque compte (`/c/<jeton>`) : le client voit son
   état, sa date de fin, sa data utilisée et restante, ses appareils, sans se
   connecter au panel. Ni mot de passe ni lien V2Ray sur cette page.

@@ -4,7 +4,7 @@
 // Tout passe par ici, que la demande vienne du panel, du menu ou d'une
 // commande : les mêmes règles partout.
 
-const { ErreurCorridor, GO, JOUR, HEURE, formatOctets } = require('./commun');
+const { ErreurCorridor, GO, JOUR, HEURE, formatOctets, dateFr } = require('./commun');
 
 const PROTOCOLES = ['ssh', 'v2ray', 'udp', 'zivpn'];
 const NOMS_PROTOCOLES = {
@@ -81,7 +81,7 @@ function etatCompte(c, base, maintenant = Date.now()) {
   if (c.bloque) return 'bloque';
   if (c.revendeur) {
     const r = base.revendeur(c.revendeur);
-    if (!r || etatRevendeur(r, maintenant) !== 'actif') return 'revendeur';
+    if (!r || etatRevendeur(r, maintenant, base) !== 'actif') return 'revendeur';
   }
   if (c.expire && c.expire <= maintenant) return 'expire';
   if (c.quotaOctets && c.utilise >= c.quotaOctets) return 'quota';
@@ -96,10 +96,40 @@ const LIBELLES_ETAT = {
   revendeur: 'Revendeur bloqué',
 };
 
-function etatRevendeur(r, maintenant = Date.now()) {
+function etatPropre(r, maintenant) {
   if (r.bloque) return 'bloque';
   if (r.expire && r.expire <= maintenant) return 'expire';
   return 'actif';
+}
+
+// Les revendeurs au-dessus d'un sous-revendeur, du plus proche au plus haut.
+function parentsDe(r, base) {
+  const liste = [];
+  const vus = new Set([r.id]);
+  let p = r.parent ? base.revendeur(r.parent) : null;
+  while (p && !vus.has(p.id)) {
+    liste.push(p);
+    vus.add(p.id);
+    p = p.parent ? base.revendeur(p.parent) : null;
+  }
+  return liste;
+}
+
+// Avec la base, un sous-revendeur s'arrête aussi quand un revendeur au-dessus
+// de lui est bloqué ou a expiré.
+function etatRevendeur(r, maintenant = Date.now(), base = null) {
+  const propre = etatPropre(r, maintenant);
+  if (propre !== 'actif' || !base || !r.parent) return propre;
+  for (const p of parentsDe(r, base)) {
+    const e = etatPropre(p, maintenant);
+    if (e !== 'actif') return e;
+  }
+  return 'actif';
+}
+
+// À qui s'adresser : l'administrateur, ou le revendeur qui l'a créé.
+function fournisseur(r) {
+  return r.parent ? 'votre revendeur' : 'l\'administrateur';
 }
 
 // --- Limites des revendeurs ---------------------------------------------------
@@ -121,8 +151,21 @@ function statsRevendeur(r, base, enLigneParNom = new Map()) {
     if (e === 'actif') actifs += 1;
     if (e === 'expire') expires += 1;
   }
+  // Ce qui est confié aux sous-revendeurs est pris sur les limites du parent.
+  const sous = base.sousRevendeursDe ? base.sousRevendeursDe(r.id) : [];
+  let sousComptes = 0;
+  let sousAppareils = 0;
+  let sousQuota = 0;
+  for (const x of sous) {
+    sousComptes += x.limiteComptes || 0;
+    sousAppareils += x.limiteAppareils || 0;
+    sousQuota += x.quotaOctets || 0;
+  }
   return {
     comptes: comptes.length,
+    sousRevendeurs: sous.length,
+    comptesEngages: comptes.length + sousComptes,
+    appareilsEngages: appareils + sousAppareils,
     actifs,
     expires,
     appareils,
@@ -130,7 +173,7 @@ function statsRevendeur(r, base, enLigneParNom = new Map()) {
     quotaAlloue,
     // Ce qui est engagé : quotas des comptes existants + data déjà consommée
     // par les comptes supprimés (supprimer un compte ne rend pas sa data).
-    quotaEngage: quotaAlloue + (r.consommeSupprimes || 0),
+    quotaEngage: quotaAlloue + (r.consommeSupprimes || 0) + sousQuota,
     utilise: utilise + (r.consommeSupprimes || 0),
   };
 }
@@ -139,20 +182,18 @@ function statsRevendeur(r, base, enLigneParNom = new Map()) {
 //   ancien : le compte avant modification (null pour une création)
 //   nouveau : { appareils, quotaOctets, protocoles, jours, test }
 function verifierRevendeur(r, base, nouveau, ancien = null) {
-  const etat = etatRevendeur(r);
-  if (etat === 'bloque') erreur('Votre compte revendeur est bloqué : contactez l\'administrateur.');
-  if (etat === 'expire') erreur('Votre compte revendeur a expiré : contactez l\'administrateur.');
+  verifierActif(r, base);
   const s = statsRevendeur(r, base);
-  if (!ancien && s.comptes >= r.limiteComptes) {
-    erreur(`Limite atteinte : ${r.limiteComptes} compte(s) au plus. Supprimez un compte ou contactez l'administrateur.`);
+  if (!ancien && s.comptesEngages >= r.limiteComptes) {
+    erreur(`Limite atteinte : ${r.limiteComptes} compte(s) au plus${s.sousRevendeurs ? ', sous-revendeurs compris' : ''}. Supprimez un compte ou contactez ${fournisseur(r)}.`);
   }
   for (const p of nouveau.protocoles || []) {
     if (!r.protocoles.includes(p)) erreur(`Protocole non autorisé pour vous : ${NOMS_PROTOCOLES[p] || p}.`);
   }
   if (r.limiteAppareils) {
-    const total = s.appareils - (ancien ? ancien.appareils : 0) + nouveau.appareils;
+    const total = s.appareilsEngages - (ancien ? ancien.appareils : 0) + nouveau.appareils;
     if (total > r.limiteAppareils) {
-      const reste = Math.max(0, r.limiteAppareils - s.appareils + (ancien ? ancien.appareils : 0));
+      const reste = Math.max(0, r.limiteAppareils - s.appareilsEngages + (ancien ? ancien.appareils : 0));
       erreur(`Appareils : il vous en reste ${reste} à répartir (limite ${r.limiteAppareils} pour tous vos comptes).`);
     }
   }
@@ -169,6 +210,72 @@ function verifierRevendeur(r, base, nouveau, ancien = null) {
       const reste = Math.max(0, r.quotaOctets - s.quotaEngage + (ancien && ancien.quotaOctets ? ancien.quotaOctets : 0));
       erreur(`Data insuffisante : il vous reste ${formatOctets(reste)} à répartir.`);
     }
+  }
+}
+
+function verifierActif(r, base) {
+  const etat = etatRevendeur(r, Date.now(), base);
+  const propre = etatPropre(r, Date.now());
+  if (propre === 'bloque') erreur(`Votre compte revendeur est bloqué : contactez ${fournisseur(r)}.`);
+  if (propre === 'expire') erreur(`Votre compte revendeur a expiré : contactez ${fournisseur(r)}.`);
+  if (etat !== 'actif') erreur('Le revendeur qui vous a créé est bloqué ou a expiré : contactez-le.');
+}
+
+// Fin d'un compte fixée par un revendeur (date précise ou « dans N jours ») :
+// pas plus loin que sa durée maximale par compte.
+function verifierFinCompte(r, fin, maintenant = Date.now()) {
+  if (r.dureeMaxJours && fin > maintenant + r.dureeMaxJours * JOUR + 60000) {
+    erreur(`Durée : ${r.dureeMaxJours} jour(s) au plus par compte, soit une fin au plus tard le ${dateFr(maintenant + r.dureeMaxJours * JOUR)}.`);
+  }
+}
+
+// Un revendeur qui crée (ou modifie) un sous-revendeur lui confie une part de
+// ses propres limites : jamais plus que ce qui lui reste, jamais un protocole,
+// une durée ou une date de fin au-delà des siennes.
+//   nouveau : { limiteComptes, limiteAppareils, quotaOctets, protocoles, tests,
+//               dureeMaxJours, expire, creerRevendeurs }
+//   ancien : le sous-revendeur avant modification (null pour une création)
+function verifierSousRevendeur(parent, base, nouveau, ancien = null) {
+  verifierActif(parent, base);
+  const s = statsRevendeur(parent, base);
+  const comptes = s.comptesEngages - (ancien ? ancien.limiteComptes : 0) + nouveau.limiteComptes;
+  if (comptes > parent.limiteComptes) {
+    const reste = Math.max(0, parent.limiteComptes - s.comptesEngages + (ancien ? ancien.limiteComptes : 0));
+    erreur(`Comptes : il vous en reste ${reste} à confier (limite ${parent.limiteComptes}, vos comptes et vos sous-revendeurs compris).`);
+  }
+  if (parent.limiteAppareils) {
+    if (!nouveau.limiteAppareils) erreur('Vos appareils sont limités : donnez une limite d\'appareils au sous-revendeur.');
+    const avant = ancien ? ancien.limiteAppareils || 0 : 0;
+    const total = s.appareilsEngages - avant + nouveau.limiteAppareils;
+    if (total > parent.limiteAppareils) {
+      erreur(`Appareils : il vous en reste ${Math.max(0, parent.limiteAppareils - s.appareilsEngages + avant)} à confier.`);
+    }
+  }
+  if (parent.quotaOctets) {
+    if (!nouveau.quotaOctets) erreur('Votre data est limitée : donnez une quantité de data précise au sous-revendeur (pas illimitée).');
+    const avant = ancien ? ancien.quotaOctets || 0 : 0;
+    const engage = s.quotaEngage - avant + nouveau.quotaOctets;
+    if (engage > parent.quotaOctets) {
+      erreur(`Data insuffisante : il vous reste ${formatOctets(Math.max(0, parent.quotaOctets - s.quotaEngage + avant))} à confier.`);
+    }
+  }
+  for (const p of nouveau.protocoles || []) {
+    if (!parent.protocoles.includes(p)) erreur(`Protocole non autorisé pour vous : ${NOMS_PROTOCOLES[p] || p}.`);
+  }
+  if (nouveau.tests && !parent.tests) erreur('Les comptes de test ne sont pas autorisés pour vous : vous ne pouvez pas les permettre.');
+  if (nouveau.creerRevendeurs && !parent.creerRevendeurs) erreur('Vous ne pouvez pas permettre de créer des revendeurs.');
+  if (parent.dureeMaxJours && (!nouveau.dureeMaxJours || nouveau.dureeMaxJours > parent.dureeMaxJours)) {
+    erreur(`Durée maximale d'un compte : ${parent.dureeMaxJours} jour(s) au plus, comme pour vous.`);
+  }
+  if (parent.expire && (!nouveau.expire || nouveau.expire > parent.expire)) {
+    erreur(`Fin du sous-revendeur : au plus tard le ${dateFr(parent.expire)}, la fin de votre propre compte.`);
+  }
+  // Ses limites ne descendent pas sous ce qu'il a déjà réparti.
+  if (ancien) {
+    const a = statsRevendeur(ancien, base);
+    if (nouveau.limiteComptes < a.comptesEngages) erreur(`Comptes : ${a.comptesEngages} déjà utilisés par ce revendeur, la limite ne peut pas descendre plus bas.`);
+    if (nouveau.limiteAppareils && nouveau.limiteAppareils < a.appareilsEngages) erreur(`Appareils : ${a.appareilsEngages} déjà répartis par ce revendeur, la limite ne peut pas descendre plus bas.`);
+    if (nouveau.quotaOctets && nouveau.quotaOctets < a.quotaEngage) erreur(`Data : ${formatOctets(a.quotaEngage)} déjà répartis par ce revendeur, la limite ne peut pas descendre plus bas.`);
   }
 }
 
@@ -196,6 +303,9 @@ module.exports = {
   etatRevendeur,
   statsRevendeur,
   verifierRevendeur,
+  verifierSousRevendeur,
+  verifierFinCompte,
+  parentsDe,
   peutGerer,
   finDepuis,
   erreur,

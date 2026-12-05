@@ -44,6 +44,7 @@
     'Supprimer les comptes expirés après (jours, 0 : jamais)': 'Delete expired accounts after (days, 0: never)',
     'Redémarrage automatique du VPS (HH:MM, vide : jamais)': 'Automatic VPS reboot (HH:MM, empty: never)', Aperçu: 'Preview',
     Mode: 'Mode', Aucune: 'None', 'La même pour tous': 'Same for everyone', 'État du compte (dynamique)': 'Account status (dynamic)',
+    'Ou fin dans (jours)': 'Or ends in (days)', 'Peut créer des sous-revendeurs': 'Can create sub-resellers', 'Sous-revendeurs': 'Sub-resellers',
   };
   let langue = lireLocal('corridor.langue') || 'fr';
   const t = (s) => (langue === 'en' && EN[s]) || s;
@@ -325,6 +326,8 @@
       ['comptes', t('Comptes'), I.comptes],
     ];
     if (admin()) p.push(['revendeurs', t('Revendeurs'), I.revendeurs], ['serveur', t('Serveur'), I.serveur]);
+    // Un revendeur qui peut créer des sous-revendeurs (ou en a) les gère ici.
+    else if (S.profil.peutCreerRevendeurs || S.profil.sousRevendeurs) p.push(['revendeurs', t('Sous-revendeurs'), I.revendeurs]);
     p.push(['journal', t('Journal'), I.journal], ['moi', t('Mon compte'), I.moi]);
     return p;
   }
@@ -454,9 +457,10 @@
       } else {
         const r = d.revendeur;
         html += `<div class="tableau-bord"><div class="carte"><div class="carte-tete"><h3>${t('Mes limites')}</h3><span class="badge b-${r.etat === 'actif' ? 'actif' : 'expire'}">${esc(r.etat)}</span></div><div class="carte-corps">
-          ${limite(t('Comptes'), r.stats.comptes, r.limiteComptes)}
-          ${limite(t('Appareils'), r.stats.appareils, r.limiteAppareils)}
+          ${limite(t('Comptes'), r.stats.comptesEngages, r.limiteComptes)}
+          ${limite(t('Appareils'), r.stats.appareilsEngages, r.limiteAppareils)}
           ${limite(langue === 'en' ? 'Data allotted' : 'Data répartie', r.stats.quotaEngage, r.quotaOctets, fmtOctets)}
+          ${r.stats.sousRevendeurs ? `<div class="petit muet">🏪 ${r.stats.sousRevendeurs} ${langue === 'en' ? 'sub-reseller(s): their limits are counted in yours' : 'sous-revendeur(s) : leurs limites sont comptées dans les vôtres'}</div>` : ''}
           <div class="petit muet">${langue === 'en' ? 'Used by your customers' : 'Consommée par vos clients'} : <b>${fmtOctets(r.stats.utilise)}</b> · ${r.stats.enLigne} ${t('En ligne').toLowerCase()}</div>
           <div class="encart">${t('Fin de mon compte revendeur')} : <b>${fmtDate(r.expire)}</b> (${reste(r.expire)})${r.dureeMaxJours ? ` · ${langue === 'en' ? 'max' : 'au plus'} ${r.dureeMaxJours} ${langue === 'en' ? 'days per account' : 'jours par compte'}` : ''}</div>
           <div class="puces">${r.protocoles.map((x) => `<span class="proto">${esc(x.toUpperCase())}</span>`).join('')}</div>
@@ -700,6 +704,8 @@
       const d = new Date(ms - new Date(ms).getTimezoneOffset() * 60000);
       return d.toISOString().slice(0, 16);
     };
+    // Un revendeur fixe la fin dans sa durée maximale par compte.
+    const dureeMax = !admin() && S.profil.revendeur ? S.profil.revendeur.dureeMaxJours : null;
     const f = fenetre({
       titre: `${t('Modifier')} · ${esc(c.nom)}`,
       corps: `<form id="form-modif">
@@ -708,7 +714,11 @@
           <div class="champ"><label>${t('Appareils')}</label><input class="entree" name="appareils" type="number" min="1" max="10000" value="${c.appareils}"></div>
           <div class="champ"><label>${t('Data (Go)')}</label><input class="entree" name="quotaGo" type="number" min="0" step="0.5" value="${c.quotaOctets ? +(c.quotaOctets / GO).toFixed(2) : ''}" placeholder="∞"></div>
         </div>
-        ${admin() ? `<div class="champ"><label>${t('Date de fin')}</label><input class="entree" name="expire" type="datetime-local" value="${enDate(c.expire)}"></div>` : ''}
+        <div class="grille-2">
+          <div class="champ"><label>${t('Date de fin')}</label><input class="entree" name="expire" type="datetime-local" value="${enDate(c.expire)}"></div>
+          <div class="champ"><label>${t('Ou fin dans (jours)')}</label><input class="entree" name="finJours" type="number" min="1" max="3650" placeholder="—">${dureeMax ? `<span class="aide">${langue === 'en' ? `at most ${dureeMax} days` : `au plus ${dureeMax} jours`}</span>` : ''}</div>
+        </div>
+        <div class="raccourcis">${[1, 7, 15, 30, 60, 90].filter((j) => !dureeMax || j <= dureeMax).map((j) => `<button type="button" class="btn petit" data-fin="${j}">${j} ${langue === 'en' ? 'd' : 'j'}</button>`).join('')}</div>
         <div class="champ"><label>${t('Protocoles')}</label>${choixProtocoles(c.protocoles)}</div>
         ${choixRevendeur(c.revendeur ? c.revendeur.id : null)}
         <div class="champ"><label>${t('Note')}</label><input class="entree" name="note" maxlength="200" value="${esc(c.note)}"></div>
@@ -717,6 +727,7 @@
       pied: `<button class="btn" data-fermer>${t('Annuler')}</button><button class="btn primaire" data-ok>${t('Enregistrer')}</button>`,
     });
     $('[data-generer]', f).addEventListener('click', () => { $('[name=motDePasse]', f).value = motDePasse(); });
+    for (const b of $$('[data-fin]', f)) b.addEventListener('click', () => { $('[name=finJours]', f).value = b.dataset.fin; });
     const zero = $('[data-zero]', f);
     if (zero) {
       zero.addEventListener('click', async (e) => {
@@ -727,10 +738,10 @@
     $('[data-ok]', f).addEventListener('click', async () => {
       const d = valeurs($('#form-modif', f));
       const p = { nom: c.nom, motDePasse: d.motDePasse || undefined, appareils: Number(d.appareils), quotaGo: d.quotaGo === '' ? 0 : Number(d.quotaGo), protocoles: d.protocoles, note: d.note };
-      if (admin()) {
-        if (d.expire) p.expire = new Date(d.expire).getTime();
-        if (S.revendeurs.length) p.revendeur = d.revendeur ? Number(d.revendeur) : null;
-      }
+      // « Fin dans N jours » l'emporte ; sinon la date, seulement si elle a changé.
+      if (d.finJours) p.finJours = Number(d.finJours);
+      else if (d.expire && d.expire !== enDate(c.expire)) p.expire = new Date(d.expire).getTime();
+      if (admin() && S.revendeurs.length) p.revendeur = d.revendeur ? Number(d.revendeur) : null;
       if (await essayer(() => api('comptes.modifier', p), $('[data-ok]', f))) {
         f.fermer();
         toast(t('Compte modifié.'));
@@ -775,21 +786,26 @@
     const c = $('#contenu');
     const r = await api('revendeurs.liste').catch((e) => { toast(e.message, 'ko'); return { revendeurs: [] }; });
     S.revendeurs = r.revendeurs;
-    c.innerHTML = `${entete(t('Revendeurs'), langue === 'en' ? 'Each reseller manages their own accounts, within the limits you set.' : 'Chaque revendeur gère ses comptes, dans les limites que vous fixez.',
-      `<button class="btn primaire" data-action="nouveau-revendeur">${I.plus}${t('Nouveau revendeur')}</button>`)}
+    const estAdmin = admin();
+    const peutCreer = estAdmin || S.profil.peutCreerRevendeurs;
+    const sousTitre = estAdmin
+      ? (langue === 'en' ? 'Each reseller manages their own accounts, within the limits you set.' : 'Chaque revendeur gère ses comptes, dans les limites que vous fixez.')
+      : (langue === 'en' ? 'Your sub-resellers: what you give them comes out of your own limits.' : 'Vos sous-revendeurs : ce que vous leur confiez est pris sur vos propres limites.');
+    c.innerHTML = `${entete(estAdmin ? t('Revendeurs') : t('Sous-revendeurs'), sousTitre,
+      peutCreer ? `<button class="btn primaire" data-action="nouveau-revendeur">${I.plus}${t('Nouveau revendeur')}</button>` : '')}
       ${S.revendeurs.length ? `<div class="grille-cartes">${S.revendeurs.map((x) => `<div class="carte revendeur" data-id="${x.id}">
         <div class="carte-tete"><div><h3>🏪 ${esc(x.nom)} <span class="badge b-${x.etat === 'actif' ? 'actif' : 'expire'}">${esc(x.etat)}</span></h3>
-          <div class="meta">${t('Fin')} : ${fmtDate(x.expire)} (${reste(x.expire)}) · ${x.stats.enLigne} ${t('En ligne').toLowerCase()}</div></div></div>
+          <div class="meta">${t('Fin')} : ${fmtDate(x.expire)} (${reste(x.expire)}) · ${x.stats.enLigne} ${t('En ligne').toLowerCase()}${estAdmin && x.parent ? ` · ${langue === 'en' ? 'under' : 'sous'} ${esc(x.parent.nom)}` : ''}${x.stats.sousRevendeurs ? ` · ${x.stats.sousRevendeurs} ${t('Sous-revendeurs').toLowerCase()}` : ''}</div></div></div>
         <div class="carte-corps">
-          ${limite(t('Comptes'), x.stats.comptes, x.limiteComptes)}
-          ${limite(t('Appareils'), x.stats.appareils, x.limiteAppareils)}
+          ${limite(t('Comptes'), x.stats.comptesEngages, x.limiteComptes)}
+          ${limite(t('Appareils'), x.stats.appareilsEngages, x.limiteAppareils)}
           ${limite(langue === 'en' ? 'Data allotted' : 'Data répartie', x.stats.quotaEngage, x.quotaOctets, fmtOctets)}
           <div class="petit muet">${langue === 'en' ? 'Used by customers' : 'Consommée par ses clients'} : ${fmtOctets(x.stats.utilise)}</div>
-          <div class="puces">${x.protocoles.map((p) => `<span class="proto">${esc(p.toUpperCase())}</span>`).join('')}${x.tests ? `<span class="proto">${t('Tests').toUpperCase()}</span>` : ''}</div>
+          <div class="puces">${x.protocoles.map((p) => `<span class="proto">${esc(p.toUpperCase())}</span>`).join('')}${x.tests ? `<span class="proto">${t('Tests').toUpperCase()}</span>` : ''}${x.creerRevendeurs ? `<span class="proto">${langue === 'en' ? 'SUB-RESELLERS' : 'SOUS-REVENDEURS'}</span>` : ''}</div>
           ${x.note ? `<div class="petit muet">${esc(x.note)}</div>` : ''}
         </div>
         <div class="pied">
-          <button class="btn petit" data-action="rev-comptes">${I.comptes}${t('Comptes')} (${x.stats.comptes})</button>
+          ${estAdmin ? `<button class="btn petit" data-action="rev-comptes">${I.comptes}${t('Comptes')} (${x.stats.comptes})</button>` : ''}
           <button class="btn petit" data-action="rev-prolonger">${I.horloge}${t('Prolonger')}</button>
           <button class="btn petit" data-action="rev-modifier">${I.stylo}${t('Modifier')}</button>
           <button class="btn petit" data-action="rev-bloquer">${x.bloque ? I.ouvert : I.cadenas}${x.bloque ? t('Débloquer') : t('Bloquer')}</button>
@@ -800,9 +816,12 @@
 
   function formRevendeur(x) {
     const nouveau = !x;
-    const v = x || { limiteComptes: 20, limiteAppareils: null, quotaOctets: null, protocoles: ['ssh', 'v2ray'], tests: true, dureeMaxJours: null, note: '' };
+    // Un revendeur ne confie que ce qu'il a : ses protocoles, ses tests, son droit de créer des revendeurs.
+    const moi = admin() ? null : S.profil.revendeur;
+    const v = x || { limiteComptes: moi ? 5 : 20, limiteAppareils: null, quotaOctets: null, protocoles: ['ssh', 'v2ray'], tests: moi ? moi.tests : true, dureeMaxJours: moi ? moi.dureeMaxJours : null, note: '', creerRevendeurs: !moi };
     const enDate = (ms) => (ms ? new Date(ms - new Date(ms).getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '');
     const noms = { ssh: 'SSH', v2ray: 'V2Ray', udp: 'UDP Custom', zivpn: 'ZiVPN' };
+    const protocolesPermis = moi ? moi.protocoles : ['ssh', 'v2ray', 'udp', 'zivpn'];
     const f = fenetre({
       titre: nouveau ? t('Nouveau revendeur') : `${t('Modifier')} · ${esc(x.nom)}`,
       corps: `<form id="form-rev">
@@ -817,11 +836,14 @@
         </div>
         <div class="grille-2">
           ${nouveau ? `<div class="champ"><label>${t('Validité (jours, 0 : sans fin)')}</label><input class="entree" name="jours" type="number" min="0" value="30"></div>`
-    : `<div class="champ"><label>${t('Date de fin')}</label><input class="entree" name="expire" type="datetime-local" value="${enDate(v.expire)}"><span class="aide">${langue === 'en' ? 'empty: no end' : 'vide : sans fin'}</span></div>`}
+    : `<div class="champ"><label>${t('Date de fin')}</label><input class="entree" name="expire" type="datetime-local" value="${enDate(v.expire)}"><span class="aide">${langue === 'en' ? 'empty: no end' : 'vide : sans fin'}</span></div>
+          <div class="champ"><label>${t('Ou fin dans (jours)')}</label><input class="entree" name="finJours" type="number" min="1" max="3650" placeholder="—"></div>`}
           <div class="champ"><label>${t('Durée maximale d\'un compte (jours)')}</label><input class="entree" name="dureeMaxJours" type="number" min="0" value="${v.dureeMaxJours || ''}" placeholder="∞"></div>
         </div>
-        <div class="champ"><label>${t('Protocoles')}</label><div class="puces">${['ssh', 'v2ray', 'udp', 'zivpn'].map((p) => `<label class="puce-choix"><input type="checkbox" name="protocoles" data-liste value="${p}" ${v.protocoles.includes(p) ? 'checked' : ''}>${noms[p]}</label>`).join('')}
-          <label class="puce-choix"><input type="checkbox" name="tests" ${v.tests ? 'checked' : ''}>${t('Peut créer des tests')}</label></div></div>
+        ${moi ? `<div class="encart petit">${langue === 'en' ? 'Taken from your own limits' : 'Pris sur vos propres limites'}${moi.expire ? ` · ${langue === 'en' ? 'end no later than' : 'fin au plus tard le'} ${fmtDate(moi.expire)}` : ''}.</div>` : ''}
+        <div class="champ"><label>${t('Protocoles')}</label><div class="puces">${protocolesPermis.map((p) => `<label class="puce-choix"><input type="checkbox" name="protocoles" data-liste value="${p}" ${v.protocoles.includes(p) ? 'checked' : ''}>${noms[p]}</label>`).join('')}
+          ${!moi || moi.tests ? `<label class="puce-choix"><input type="checkbox" name="tests" ${v.tests ? 'checked' : ''}>${t('Peut créer des tests')}</label>` : ''}
+          ${!moi || moi.creerRevendeurs ? `<label class="puce-choix"><input type="checkbox" name="creerRevendeurs" ${v.creerRevendeurs ? 'checked' : ''}>${t('Peut créer des sous-revendeurs')}</label>` : ''}</div></div>
         <div class="champ"><label>${t('Note')}</label><input class="entree" name="note" maxlength="300" value="${esc(v.note)}"></div>
       </form>`,
       pied: `<button class="btn" data-fermer>${t('Annuler')}</button><button class="btn primaire" data-ok>${nouveau ? t('Créer') : t('Enregistrer')}</button>`,
@@ -831,7 +853,12 @@
       const p = { ...d, limiteComptes: Number(d.limiteComptes), limiteAppareils: d.limiteAppareils ? Number(d.limiteAppareils) : null, quotaGo: d.quotaGo === '' ? 0 : Number(d.quotaGo), dureeMaxJours: d.dureeMaxJours ? Number(d.dureeMaxJours) : null };
       if (!d.motDePasse) delete p.motDePasse;
       if (nouveau) p.jours = Number(d.jours || 0);
-      else { p.id = x.id; p.expire = d.expire ? new Date(d.expire).getTime() : null; }
+      else {
+        p.id = x.id;
+        delete p.finJours;
+        if (d.finJours) p.finJours = Number(d.finJours);
+        else p.expire = d.expire ? new Date(d.expire).getTime() : null;
+      }
       const r = await essayer(() => api(nouveau ? 'revendeurs.creer' : 'revendeurs.modifier', p), $('[data-ok]', f));
       if (!r) return;
       f.fermer();
@@ -1246,7 +1273,9 @@
       const f = fenetre({
         titre: `${t('Supprimer')} · ${esc(x.nom)}`,
         corps: `<p>${langue === 'en' ? `What to do with their ${x.stats.comptes} account(s)?` : `Que faire de ses ${x.stats.comptes} compte(s) ?`}</p>
-          <label class="puce-choix"><input type="radio" name="sort" value="garder" checked>${langue === 'en' ? 'Keep them (managed by the admin)' : 'Les garder (gérés par l\'administrateur)'}</label><br><br>
+          <label class="puce-choix"><input type="radio" name="sort" value="garder" checked>${!admin() ? (langue === 'en' ? 'Keep them (managed by you)' : 'Les garder (gérés par vous)')
+    : x.parent ? (langue === 'en' ? `Keep them (managed by ${esc(x.parent.nom)})` : `Les garder (gérés par ${esc(x.parent.nom)})`)
+      : (langue === 'en' ? 'Keep them (managed by the admin)' : 'Les garder (gérés par l\'administrateur)')}</label><br><br>
           <label class="puce-choix"><input type="radio" name="sort" value="supprimer">${langue === 'en' ? 'Delete them too' : 'Les supprimer aussi'}</label>`,
         pied: `<button class="btn" data-fermer>${t('Annuler')}</button><button class="btn danger" data-ok>${t('Supprimer')}</button>`,
       });

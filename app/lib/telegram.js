@@ -43,8 +43,9 @@ function texteQuota(v) {
   return [
     `📊 Quota de ${v.nom} (${ETATS[v.etat] || v.etat})`,
     '',
-    ligne('👥', 'Comptes', s.comptes, v.limiteComptes),
-    ligne('📱', 'Appareils', s.appareils, v.limiteAppareils),
+    ligne('👥', 'Comptes', s.comptesEngages, v.limiteComptes),
+    ligne('📱', 'Appareils', s.appareilsEngages, v.limiteAppareils),
+    ...(s.sousRevendeurs ? [`🏪 ${s.sousRevendeurs} sous-revendeur(s) : leurs limites sont comptées dans les vôtres`] : []),
     ligne('💾', 'Data répartie', s.quotaEngage, v.quotaOctets, formatOctets),
     `📉 Consommée par les clients : ${formatOctets(s.utilise)}`,
     `🟢 ${s.enLigne} en ligne · ${s.actifs} actif(s) · ${s.expires} expiré(s)`,
@@ -62,7 +63,7 @@ function limitesTexte(v) {
 function resumeQuota(v) {
   const s = v.stats;
   const data = v.quotaOctets ? `data reste ${formatOctets(Math.max(0, v.quotaOctets - s.quotaEngage))}` : 'data illimitée';
-  return `🏪 ${v.nom} (${ETATS[v.etat] || v.etat}) : ${s.comptes}/${v.limiteComptes} comptes · ${data} · ${v.expire ? resteLisible(v.expire) : 'sans fin'}`;
+  return `🏪 ${v.nom} (${ETATS[v.etat] || v.etat}) : ${s.comptesEngages}/${v.limiteComptes} comptes${v.parent ? ` · sous ${v.parent.nom}` : ''} · ${data} · ${v.expire ? resteLisible(v.expire) : 'sans fin'}`;
 }
 
 // Coupe un texte en messages d'au plus `max` caractères : avant un titre de
