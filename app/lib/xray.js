@@ -26,10 +26,26 @@ const ENTREES = [
   { tag: 'trojan', protocole: 'trojan', port: PORTS_INTERNES.trojan },
 ];
 
+// Xray compare les « email » sans les majuscules : « Manuella » et « manuella »
+// (deux comptes SSH distincts) seraient le même utilisateur, et Xray refuserait
+// de démarrer. Un nom qui a des majuscules porte donc leurs positions après
+// « ~ » (« Manuella~0 », « HASSAN~0.1.2.3.4.5 ») : unique, et ne dépend que du
+// nom (« ~ » n'est jamais dans un nom de compte).
+function emailXray(nom) {
+  const positions = [];
+  for (let i = 0; i < nom.length; i += 1) if (nom[i] !== nom[i].toLowerCase()) positions.push(i);
+  return positions.length ? `${nom}~${positions.join('.')}` : nom;
+}
+
+function nomDepuisEmail(email) {
+  return email.replace(/~[\d.]+$/, '');
+}
+
 function client(protocole, c) {
-  if (protocole === 'trojan') return { password: c.uuid, email: c.nom, level: 0 };
-  if (protocole === 'vmess') return { id: c.uuid, email: c.nom, level: 0, alterId: 0 };
-  return { id: c.uuid, email: c.nom, level: 0 };
+  const email = emailXray(c.nom);
+  if (protocole === 'trojan') return { password: c.uuid, email, level: 0 };
+  if (protocole === 'vmess') return { id: c.uuid, email, level: 0, alterId: 0 };
+  return { id: c.uuid, email, level: 0 };
 }
 
 function entree(e, chemin, comptes) {
@@ -157,7 +173,7 @@ function appliquerParApi(retires, ajoutes) {
   if (!fs.existsSync(CHEMINS.xray)) return false;
   for (const e of ENTREES) {
     if (!retires.length) break;
-    const r = executer(CHEMINS.xray, ['api', 'rmu', SERVEUR_API, `-tag=${e.tag}`, ...retires], { silencieux: true });
+    const r = executer(CHEMINS.xray, ['api', 'rmu', SERVEUR_API, `-tag=${e.tag}`, ...retires.map(emailXray)], { silencieux: true });
     if (r.code !== 0 || nombreFait(r.sortie, 'Removed') !== retires.length) return false;
   }
   if (ajoutes.length) {
@@ -192,7 +208,8 @@ function consommation() {
     for (const st of j.stat || []) {
       const m = /^user>>>(.+)>>>traffic>>>(uplink|downlink)$/.exec(st.name || '');
       if (!m) continue;
-      r.set(m[1], (r.get(m[1]) || 0) + (Number(st.value) || 0));
+      const nom = nomDepuisEmail(m[1]);
+      r.set(nom, (r.get(nom) || 0) + (Number(st.value) || 0));
     }
   } catch (e) {
     journal.alerte('statistiques Xray illisibles :', e.message);
@@ -233,4 +250,4 @@ function liens(c, hote, reglages, options = {}) {
   return r;
 }
 
-module.exports = { configuration, synchroniser, consommation, liens, ENTREES };
+module.exports = { configuration, synchroniser, consommation, liens, ENTREES, emailXray, nomDepuisEmail };
