@@ -378,6 +378,7 @@ table.liste { width: 100%; border-collapse: collapse; }
 
 /* --- Notifications -------------------------------------------------------- */
 .toasts { position: fixed; right: 18px; bottom: 18px; display: grid; gap: 8px; z-index: 80; max-width: calc(100vw - 36px); }
+.maj-panel { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); z-index: 90; box-shadow: var(--ombre-forte); max-width: calc(100vw - 32px); }
 .toast { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: 12px; background: var(--carte); border: 1px solid var(--bord); box-shadow: var(--ombre-forte); min-width: 260px; max-width: 420px; font-size: 13.5px; animation: monte 0.2s ease-out; }
 .toast.ok { border-left: 4px solid var(--vert); }
 .toast.ko { border-left: 4px solid var(--rouge); }

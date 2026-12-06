@@ -37,6 +37,9 @@ const GROS = new Set(['sauvegarde.importer', 'import.nova', 'import.nova.apercu'
 
 // Fichiers de l'interface, gardés en mémoire.
 const fichiers = new Map();
+// Empreinte de l'interface, rendue avec chaque réponse de l'API : une page
+// restée ouverte pendant une mise à jour le voit et propose de recharger.
+let versionInterface = '';
 function chargerFichiers() {
   const empreinte = crypto.createHash('sha256');
   for (const nom of fs.readdirSync(CHEMINS.public).sort()) {
@@ -48,6 +51,7 @@ function chargerFichiers() {
   }
   // Après une mise à jour, le navigateur reprend app.js et style.css.
   const v = empreinte.digest('hex').slice(0, 10);
+  versionInterface = v;
   for (const page of ['/index.html', '/suivi.html']) {
     const f = fichiers.get(page);
     if (f) f.contenu = Buffer.from(f.contenu.toString('utf8').replace(/__V__/g, v));
@@ -75,6 +79,7 @@ function envoyer(res, code, corps, entetes = {}) {
     ...ENTETES,
     'Content-Type': typeof corps === 'object' && !Buffer.isBuffer(corps) ? 'application/json; charset=utf-8' : 'text/plain; charset=utf-8',
     'Cache-Control': 'no-store',
+    'X-Corridor-Version': versionInterface,
     ...entetes,
   });
   res.end(texte);

@@ -192,6 +192,23 @@
   const admin = () => S.profil && S.profil.role !== 'revendeur';
 
   // --- API ------------------------------------------------------------------
+  // Le panel a été mis à jour pendant que la page était ouverte : l'ancien
+  // écran ne connaît pas les nouvelles options. Un bouton propose de
+  // recharger, et le prochain changement de page recharge tout seul.
+  const VERSION_PAGE = (() => {
+    try { return new URL(document.currentScript.src).searchParams.get('v') || ''; } catch { return ''; }
+  })();
+  function verifierVersion(v) {
+    if (!v || !VERSION_PAGE || v === VERSION_PAGE || S.miseAJour) return;
+    S.miseAJour = true;
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'btn primaire maj-panel';
+    b.textContent = langue === 'en' ? 'The panel has been updated: reload' : 'Le panel a été mis à jour : recharger';
+    b.addEventListener('click', () => location.reload());
+    document.body.appendChild(b);
+  }
+
   async function api(action, params = {}) {
     let r;
     try {
@@ -204,6 +221,7 @@
     } catch {
       throw new Error(langue === 'en' ? 'Server unreachable.' : 'Serveur injoignable.');
     }
+    verifierVersion(r.headers.get('X-Corridor-Version'));
     let j = {};
     try { j = await r.json(); } catch { /* vide */ }
     if (r.status === 401 && action !== 'connexion') {
@@ -361,6 +379,7 @@
 
   function aller(page) {
     if (!pages().some(([id]) => id === page)) page = 'tableau';
+    if (S.miseAJour) { location.hash = `#/${page}`; location.reload(); return; }
     S.page = page;
     if (location.hash !== `#/${page}`) history.replaceState(null, '', `#/${page}`);
     arreterMinuteries();
