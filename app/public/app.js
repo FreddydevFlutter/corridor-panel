@@ -1062,8 +1062,8 @@
       </div></div>
       <div class="carte"><div class="carte-tete"><h3>${langue === 'en' ? 'Move resellers to another server' : 'Déplacer des revendeurs vers un autre serveur'}</h3></div><div class="carte-corps">
         <p class="muet petit">${langue === 'en'
-    ? 'On the old server: tick the resellers to move. Their running accounts stay here until they end, without extension (same address, same CDN for their customers); new accounts and renewals are made on the new server. You get a file: on the new server, “Receive resellers” with that file (same names, passwords and limits).'
-    : 'Sur l\'ancien serveur : cochez les revendeurs à déplacer. Leurs comptes en cours restent ici jusqu\'à leur fin, sans prolongation (même adresse, même CDN pour leurs clients) ; les nouveaux comptes et les renouvellements se font sur le nouveau serveur. Vous recevez un fichier : sur le nouveau serveur, « Recevoir des revendeurs » avec ce fichier (mêmes noms, mots de passe et limites).'}</p>
+    ? 'On the old server: tick the resellers to move. Their running accounts stay here until they end, without extension (same address, same CDN for their customers); new accounts and renewals are made on the new server. You get a file: on the new server, “Receive resellers” with that file (same names, passwords and limits, and if ticked a copy of their running accounts).'
+    : 'Sur l\'ancien serveur : cochez les revendeurs à déplacer. Leurs comptes en cours restent ici jusqu\'à leur fin, sans prolongation (même adresse, même CDN pour leurs clients) ; les nouveaux comptes et les renouvellements se font sur le nouveau serveur. Vous recevez un fichier : sur le nouveau serveur, « Recevoir des revendeurs » avec ce fichier (mêmes noms, mots de passe et limites, et si vous le cochez une copie de leurs comptes en cours).'}</p>
         <div class="puces"><button class="btn" type="button" data-action="deplacer-revendeurs">${I.revendeurs}${langue === 'en' ? 'Choose resellers to move' : 'Choisir les revendeurs à déplacer'}</button>
           <label class="btn">${I.export}${langue === 'en' ? 'Receive resellers (file)' : 'Recevoir des revendeurs (fichier)'}<input type="file" accept=".json,application/json" class="cache" data-fichier="revendeurs"></label></div>
       </div></div>
@@ -1469,6 +1469,9 @@
         ? 'The ticked resellers <b>keep their running accounts on this server</b> until they end (same address, same CDN for their customers). They can no longer create, extend accounts or create sub-resellers here: they do it on the new server. A reseller takes its sub-resellers along.'
         : 'Les revendeurs cochés <b>gardent leurs comptes en cours sur ce serveur</b> jusqu\'à leur fin (même adresse, même CDN pour leurs clients). Ils ne peuvent plus y créer ni prolonger de comptes, ni créer de sous-revendeurs : ils le font sur le nouveau serveur. Un revendeur emmène ses sous-revendeurs.'}</div>
         <div class="champ"><label>${en ? 'New panel address (shown to the moved resellers)' : 'Adresse du nouveau panel (montrée aux revendeurs déplacés)'}</label><input class="entree" id="dep-vers" placeholder="https://…:2087" value="${esc(lireLocal('corridor-deplacement-vers') || '')}" autocomplete="off" autocapitalize="none"></div>
+        <div class="champ"><label class="puce-choix"><input type="checkbox" id="dep-comptes" checked>${en
+          ? 'Also take a copy of their running accounts: they will work on both servers (old payload here, new card there)'
+          : 'Emporter aussi une copie de leurs comptes en cours : ils marcheront sur les deux serveurs (ancienne payload ici, nouvelle fiche là-bas)'}</label></div>
         <div class="barre-outils"><div class="recherche">${I.loupe}<input class="entree" id="dep-q" placeholder="${t('Rechercher')}…" autocomplete="off"></div></div>
         <div class="table-enveloppe nova-liste"><table class="liste"><thead><tr><th class="case"></th><th>${t('Revendeur')}</th><th>${en ? 'Running accounts' : 'Comptes en cours'}</th><th>${t('État')}</th></tr></thead><tbody id="dep-lignes"></tbody></table></div>`,
       pied: `<button class="btn" data-fermer>${t('Annuler')}</button><button class="btn" data-dep-annuler disabled>${en ? 'Bring back here' : 'Annuler le déplacement'}</button><button class="btn primaire" data-dep-ok disabled>${en ? 'Move' : 'Déplacer'} <b id="dep-n">0</b></button>`,
@@ -1511,14 +1514,18 @@
       const vers = $('#dep-vers', f).value.trim();
       ecrireLocal('corridor-deplacement-vers', vers);
       const enCours = liste.reduce((s, r) => s + r.stats.actifs, 0);
+      const avecComptes = $('#dep-comptes', f).checked;
+      const copie = avecComptes
+        ? (en ? ' A copy of these accounts goes in the file: on the new server they will also work with the new card.' : ' Une copie de ces comptes part dans le fichier : sur le nouveau serveur, ils marcheront aussi avec la nouvelle fiche.')
+        : '';
       if (!(await confirmer(en
-        ? `Move ${noms}?<br><br>Their ${enCours} running account(s) stay on this server until they end, without extension. New accounts and renewals will be made on the new server. You will get a file to give to the new server (Maintenance → Receive resellers).`
-        : `Déplacer ${noms} ?<br><br>Leurs ${enCours} compte(s) en cours restent sur ce serveur jusqu'à leur fin, sans prolongation. Les nouveaux comptes et les renouvellements se feront sur le nouveau serveur. Vous allez recevoir un fichier à donner au nouveau serveur (Maintenance → Recevoir des revendeurs).`, { bouton: en ? 'Move' : 'Déplacer', danger: false }))) return;
-      const r = await essayer(() => api('revendeurs.deplacer', { ids, vers }), ok);
+        ? `Move ${noms}?<br><br>Their ${enCours} running account(s) stay on this server until they end, without extension.${copie} New accounts and renewals will be made on the new server. You will get a file to give to the new server (Maintenance → Receive resellers).`
+        : `Déplacer ${noms} ?<br><br>Leurs ${enCours} compte(s) en cours restent sur ce serveur jusqu'à leur fin, sans prolongation.${copie} Les nouveaux comptes et les renouvellements se feront sur le nouveau serveur. Vous allez recevoir un fichier à donner au nouveau serveur (Maintenance → Recevoir des revendeurs).`, { bouton: en ? 'Move' : 'Déplacer', danger: false }))) return;
+      const r = await essayer(() => api('revendeurs.deplacer', { ids, vers, avecComptes }), ok);
       if (!r) return;
       telecharger(r.nom, r.contenu);
       f.fermer();
-      toast(`${r.revendeurs} ${en ? 'reseller(s) moved' : 'revendeur(s) déplacé(s)'} · ${r.enCours} ${en ? 'running account(s) stay here' : 'compte(s) en cours restent ici'}`);
+      toast(`${r.revendeurs} ${en ? 'reseller(s) moved' : 'revendeur(s) déplacé(s)'} · ${r.enCours} ${en ? 'running account(s) stay here' : 'compte(s) en cours restent ici'}${r.avecComptes ? (en ? ' (copied in the file)' : ' (copiés dans le fichier)') : ''}`);
     });
   }
 
@@ -1529,43 +1536,62 @@
     if (!ap) return;
     const en = langue === 'en';
     const liste = ap.revendeurs;
-    const coches = new Set(ap.deplacement ? liste.filter((x) => !x.refus).map((x) => x.nom) : []);
+    // Un revendeur déjà ici n'est coché que pour recevoir ses comptes.
+    const utile = (x) => !x.refus && (!x.existe || x.comptesPossibles > 0);
+    const coches = new Set(ap.deplacement ? liste.filter(utile).map((x) => x.nom) : []);
     const f = fenetre({
       titre: en ? 'Receive resellers' : 'Recevoir des revendeurs',
       large: true,
-      corps: `<p class="petit muet">${ap.source ? `${en ? 'From' : 'De'} ${esc(ap.source)} · ` : ''}${liste.length} ${en ? 'reseller(s)' : 'revendeur(s)'}${ap.deplacement ? '' : ` · ${en ? 'full backup: only the resellers are taken' : 'sauvegarde complète : seuls les revendeurs sont repris'}`}</p>
+      corps: `<p class="petit muet">${ap.source ? `${en ? 'From' : 'De'} ${esc(ap.source)} · ` : ''}${liste.length} ${en ? 'reseller(s)' : 'revendeur(s)'}${ap.comptes ? ` · ${ap.comptes} ${en ? 'running account(s)' : 'compte(s) en cours'}` : ''}${ap.deplacement ? '' : ` · ${en ? 'full backup' : 'sauvegarde complète'}`}</p>
         <div class="encart">${en
-          ? 'Same names, same passwords, same limits and end dates. Their customer accounts do not come: they stay on the old server until they end.'
-          : 'Mêmes noms, mêmes mots de passe, mêmes limites et dates de fin. Leurs comptes clients ne viennent pas : ils restent sur l\'ancien serveur jusqu\'à leur fin.'}</div>
+          ? 'Same names, same passwords, same limits and end dates.'
+          : 'Mêmes noms, mêmes mots de passe, mêmes limites et dates de fin.'}
+          ${ap.comptes
+    ? (en
+      ? ' Their running accounts can come too, as a copy: same name, password, end date and remaining data. They also stay on the old server: the customer works on both, and moves here with the new card (new CDN).'
+      : ' Leurs comptes en cours peuvent venir aussi, en copie : même nom, mot de passe, date de fin et data restante. Ils restent aussi sur l\'ancien serveur : le client marche des deux côtés, et passe ici avec la nouvelle fiche (nouveau CDN).')
+    : (en ? ' This file has no customer accounts: they stay on the old server until they end.' : ' Ce fichier ne contient pas de comptes clients : ils restent sur l\'ancien serveur jusqu\'à leur fin.')}</div>
+        ${ap.comptes ? `<div class="champ"><label class="puce-choix"><input type="checkbox" id="rec-comptes" ${ap.deplacement ? 'checked' : ''}>${en ? 'Also receive their running accounts (copy)' : 'Recevoir aussi leurs comptes en cours (copie)'}</label></div>` : ''}
         <div class="puces nova-actions"><button type="button" class="btn petit" data-rec-tout>${en ? 'Tick all' : 'Tout cocher'}</button><button type="button" class="btn petit fantome" data-rec-rien>${en ? 'Untick all' : 'Tout décocher'}</button></div>
         <div class="table-enveloppe nova-liste"><table class="liste"><thead><tr><th class="case"></th><th>${t('Revendeur')}</th><th>${en ? 'Accounts max' : 'Comptes au plus'}</th><th>${t('Fin')}</th><th>${t('État')}</th></tr></thead><tbody id="rec-lignes"></tbody></table></div>`,
       pied: `<button class="btn" data-fermer>${t('Annuler')}</button><button class="btn primaire" data-rec-ok disabled>${en ? 'Receive' : 'Recevoir'} <b id="rec-n">0</b></button>`,
     });
     const dessiner = () => {
+      const avecComptes = !!($('#rec-comptes', f) || {}).checked;
       $('#rec-lignes', f).innerHTML = liste.map((x) => {
         const etat = x.refus
           ? `<span class="badge b-neutre">${esc(x.refus)}</span>`
-          : x.bloque ? `<span class="badge b-expire">${en ? 'blocked' : 'bloqué'}</span>` : `<span class="badge b-actif">${en ? 'ready' : 'prêt'}</span>`;
-        return `<tr><td class="case"><input type="checkbox" data-rec="${esc(x.nom)}" ${coches.has(x.nom) ? 'checked' : ''} ${x.refus ? 'disabled' : ''} aria-label="${esc(x.nom)}"></td>
-          <td><b>${esc(x.nom)}</b>${x.parent ? ` <span class="petit muet">${en ? 'under' : 'sous'} ${esc(x.parent)}</span>` : ''}<div class="petit muet">${x.enCours} ${en ? 'running account(s) left on the old server' : 'compte(s) en cours restés sur l\'ancien serveur'}</div></td>
+          : x.existe ? `<span class="badge b-neutre">${en ? 'already here' : 'déjà ici'}</span>`
+            : x.bloque ? `<span class="badge b-expire">${en ? 'blocked' : 'bloqué'}</span>` : `<span class="badge b-actif">${en ? 'ready' : 'prêt'}</span>`;
+        const detail = ap.comptes
+          ? `${x.comptesPossibles} ${en ? 'account(s) to copy' : 'compte(s) à copier'}${x.comptes > x.comptesPossibles ? ` · ${x.comptes - x.comptesPossibles} ${en ? 'already here' : 'déjà ici'}` : ''}${x.existe ? ` · ${en ? 'only its accounts will come' : 'seuls ses comptes viendront'}` : ''}`
+          : `${x.enCours} ${en ? 'running account(s) left on the old server' : 'compte(s) en cours restés sur l\'ancien serveur'}`;
+        const bloque = !!x.refus || (x.existe && (!avecComptes || !x.comptesPossibles));
+        return `<tr><td class="case"><input type="checkbox" data-rec="${esc(x.nom)}" ${coches.has(x.nom) && !bloque ? 'checked' : ''} ${bloque ? 'disabled' : ''} aria-label="${esc(x.nom)}"></td>
+          <td><b>${esc(x.nom)}</b>${x.parent ? ` <span class="petit muet">${en ? 'under' : 'sous'} ${esc(x.parent)}</span>` : ''}<div class="petit muet">${detail}</div></td>
           <td>${x.limiteComptes}</td><td class="petit">${fmtDate(x.expire, false)}</td><td>${etat}</td></tr>`;
       }).join('');
-      $('#rec-n', f).textContent = coches.size;
-      $('[data-rec-ok]', f).disabled = coches.size === 0;
+      const n = liste.filter((x) => coches.has(x.nom) && !x.refus && (!x.existe || (avecComptes && x.comptesPossibles))).length;
+      $('#rec-n', f).textContent = n;
+      $('[data-rec-ok]', f).disabled = n === 0;
     };
     dessiner();
+    const caseComptes = $('#rec-comptes', f);
+    if (caseComptes) caseComptes.addEventListener('change', dessiner);
     f.addEventListener('click', async (e) => {
       const c = e.target.closest('[data-rec]');
       if (c) { if (c.checked) coches.add(c.dataset.rec); else coches.delete(c.dataset.rec); dessiner(); return; }
-      if (e.target.closest('[data-rec-tout]')) { for (const x of liste) if (!x.refus) coches.add(x.nom); dessiner(); return; }
+      if (e.target.closest('[data-rec-tout]')) { for (const x of liste) if (utile(x)) coches.add(x.nom); dessiner(); return; }
       if (e.target.closest('[data-rec-rien]')) { coches.clear(); dessiner(); return; }
       const ok = e.target.closest('[data-rec-ok]');
-      if (!ok || !coches.size) return;
-      const r = await essayer(() => api('revendeurs.recevoir', { contenu, noms: [...coches] }), ok);
+      if (!ok || ok.disabled) return;
+      const avecComptes = !!(caseComptes && caseComptes.checked);
+      const noms = liste.filter((x) => coches.has(x.nom) && !x.refus && (!x.existe || (avecComptes && x.comptesPossibles))).map((x) => x.nom);
+      const r = await essayer(() => api('revendeurs.recevoir', { contenu, noms, avecComptes }), ok);
       if (!r) return;
       f.fermer();
-      toast(`${r.recus.length} ${en ? 'reseller(s) received' : 'revendeur(s) reçu(s)'}${r.ignores.length ? `, ${r.ignores.length} ${en ? 'skipped' : 'ignoré(s)'}` : ''}`);
-      const notes = [...r.seuls, ...r.ignores];
+      toast(`${r.recus.length} ${en ? 'reseller(s) received' : 'revendeur(s) reçu(s)'}${avecComptes ? ` · ${r.comptes} ${en ? 'account(s) copied' : 'compte(s) copié(s)'}` : ''}${r.ignores.length ? `, ${r.ignores.length} ${en ? 'skipped' : 'ignoré(s)'}` : ''}`);
+      const notes = [...r.seuls, ...r.ignores, ...(r.comptesIgnores || [])];
       if (notes.length) fenetre({ titre: en ? 'To know' : 'À savoir', corps: `<pre class="fiche">${esc(notes.join('\n'))}</pre>` });
     });
   }

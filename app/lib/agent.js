@@ -1196,7 +1196,10 @@ class Agent {
   // Sur l'ancien serveur, les revendeurs cochés (et tous leurs sous-revendeurs)
   // ne créent plus rien, mais leurs comptes en cours continuent jusqu'à leur
   // fin (même adresse, même CDN pour les clients). Le fichier rendu les recrée
-  // sur le nouveau serveur : mêmes noms, mots de passe et limites, sans comptes.
+  // sur le nouveau serveur : mêmes noms, mots de passe et limites. Avec
+  // « avecComptes », il emporte aussi une copie de leurs comptes en cours :
+  // le client marche alors des deux côtés (ancienne payload ici, nouvelle
+  // fiche là-bas), chaque serveur comptant sa data à part.
 
   // Les revendeurs choisis et leurs sous-revendeurs, parents d'abord.
   avecSousRevendeurs(ids) {
@@ -1214,10 +1217,34 @@ class Agent {
     return choisis;
   }
 
-  fichierRevendeurs(liste) {
+  // Les comptes pas encore finis de ces revendeurs.
+  comptesEnCours(liste, maintenant = Date.now()) {
+    return liste.flatMap((r) => this.base.comptesDe(r.id).filter((c) => !c.expire || c.expire > maintenant));
+  }
+
+  fichierRevendeurs(liste, avecComptes = false) {
     const g = this.base.reglages;
     const maintenant = Date.now();
+    const noms = new Map(liste.map((r) => [r.id, r.nom]));
+    const comptes = avecComptes
+      ? this.comptesEnCours(liste, maintenant).map((c) => ({
+        nom: c.nom,
+        motDePasse: c.motDePasse,
+        uuid: c.uuid,
+        revendeur: noms.get(c.revendeur),
+        cree: c.cree || null,
+        expire: c.expire || null,
+        appareils: c.appareils,
+        quotaOctets: c.quotaOctets || null,
+        utilise: c.utilise || 0,
+        protocoles: c.protocoles,
+        bloque: !!c.bloque,
+        test: !!c.test,
+        note: c.note || '',
+      }))
+      : [];
     return {
+      comptes,
       corridor: 'revendeurs',
       format: 1,
       depuis: g.domaine || g.ip || '',
@@ -1252,15 +1279,17 @@ class Agent {
     const vers = R.texteCourt(p.vers, 200);
     const le = Date.now();
     for (const r of liste) r.deplace = { vers, le };
-    const enCours = liste.reduce((n, r) => n + this.base.comptesDe(r.id).filter((c) => !c.expire || c.expire > le).length, 0);
+    const avecComptes = !!p.avecComptes;
+    const enCours = this.comptesEnCours(liste, le).length;
     this.base.noter(this.qui(acteur), 'revendeurs_deplaces',
-      `${liste.length} revendeur(s) passé(s) sur un autre serveur${vers ? ` (${vers})` : ''} : ${liste.map((r) => r.nom).join(', ')} ; ${enCours} compte(s) en cours restent ici jusqu'à leur fin`);
+      `${liste.length} revendeur(s) passé(s) sur un autre serveur${vers ? ` (${vers})` : ''} : ${liste.map((r) => r.nom).join(', ')} ; ${enCours} compte(s) en cours restent ici jusqu'à leur fin${avecComptes ? ' (copiés dans le fichier)' : ''}`);
     this.base.sauverMaintenant();
     return {
       nom: `revendeurs-deplaces-${new Date(le).toISOString().slice(0, 10)}.json`,
-      contenu: JSON.stringify(this.fichierRevendeurs(liste), null, 1),
+      contenu: JSON.stringify(this.fichierRevendeurs(liste, avecComptes), null, 1),
       revendeurs: liste.length,
       enCours,
+      avecComptes,
     };
   }
 
@@ -1275,7 +1304,7 @@ class Agent {
   }
 
   // Sur le nouveau serveur : un fichier de déplacement, ou une sauvegarde
-  // complète de CORRIDOR (seuls ses revendeurs sont repris, sans comptes).
+  // complète de CORRIDOR (ses revendeurs, et leurs comptes en cours).
   lireFichierRevendeurs(contenu) {
     let d;
     try {
@@ -1284,10 +1313,12 @@ class Agent {
       throw new ErreurCorridor('Fichier illisible : ce n\'est pas un fichier de CORRIDOR.');
     }
     if (!d || !Array.isArray(d.revendeurs)) throw new ErreurCorridor('Ce fichier ne contient pas de revendeurs de CORRIDOR.');
-    if (d.corridor === 'revendeurs') return { source: String(d.depuis || ''), deplacement: true, revendeurs: d.revendeurs };
+    if (d.corridor === 'revendeurs') {
+      return { source: String(d.depuis || ''), deplacement: true, revendeurs: d.revendeurs, comptes: Array.isArray(d.comptes) ? d.comptes : [] };
+    }
     const maintenant = Date.now();
     const noms = new Map(d.revendeurs.map((r) => [Number(r.id), r.nom]));
-    const comptes = Array.isArray(d.comptes) ? d.comptes : [];
+    const enCours = (Array.isArray(d.comptes) ? d.comptes : []).filter((c) => c.revendeur && (!c.expire || c.expire > maintenant));
     const g = d.reglages || {};
     return {
       source: String(g.domaine || g.ip || ''),
@@ -1295,17 +1326,33 @@ class Agent {
       revendeurs: d.revendeurs.map((r) => ({
         ...r,
         parent: r.parent ? noms.get(Number(r.parent)) || null : null,
-        enCours: comptes.filter((c) => c.revendeur === r.id && (!c.expire || c.expire > maintenant)).length,
+        enCours: enCours.filter((c) => c.revendeur === r.id).length,
       })),
+      comptes: enCours.map((c) => ({ ...c, revendeur: noms.get(Number(c.revendeur)) || null })),
     };
   }
 
+  // Ce qui empêche de recréer ce revendeur ici (null : rien). Un revendeur
+  // déjà présent n'est pas refusé : seuls ses comptes viennent alors.
   refusRevendeur(x) {
     const nom = String((x && x.nom) || '').toLowerCase();
     if (!/^[a-z0-9][a-z0-9_.-]{2,31}$/.test(nom)) return 'nom invalide';
+    if (this.base.revendeurParNom(nom)) return null;
     if (!String(x.hash || '').startsWith('scrypt$')) return 'mot de passe absent';
     if (this.base.adminParNom(nom)) return 'nom d\'un administrateur ici';
-    if (this.base.revendeurParNom(nom)) return 'déjà sur ce serveur';
+    return null;
+  }
+
+  refusCompteRecu(x) {
+    try {
+      R.nomCompte(x.nom);
+      R.motDePasse(x.motDePasse);
+    } catch (e) {
+      return e.message;
+    }
+    if (this.base.compte(x.nom)) return 'déjà sur ce serveur';
+    if (systeme.existeSurLeSysteme(x.nom)) return 'compte du VPS';
+    if (x.expire && Number(x.expire) <= Date.now()) return 'déjà fini';
     return null;
   }
 
@@ -1316,16 +1363,78 @@ class Agent {
     return {
       source: f.source,
       deplacement: f.deplacement,
-      revendeurs: f.revendeurs.map((x) => ({
-        nom: String(x.nom || ''),
-        parent: x.parent || null,
-        enCours: Number(x.enCours) || 0,
-        expire: Number(x.expire) || null,
-        limiteComptes: Number(x.limiteComptes) || 0,
-        bloque: !!x.bloque,
-        refus: this.refusRevendeur(x),
-      })),
+      comptes: f.comptes.length,
+      revendeurs: f.revendeurs.map((x) => {
+        const leurs = f.comptes.filter((c) => c.revendeur === x.nom);
+        return {
+          nom: String(x.nom || ''),
+          parent: x.parent || null,
+          enCours: Number(x.enCours) || 0,
+          comptes: leurs.length,
+          comptesPossibles: leurs.filter((c) => !this.refusCompteRecu(c)).length,
+          existe: !!this.base.revendeurParNom(String(x.nom || '').toLowerCase()),
+          expire: Number(x.expire) || null,
+          limiteComptes: Number(x.limiteComptes) || 0,
+          bloque: !!x.bloque,
+          refus: this.refusRevendeur(x),
+        };
+      }),
     };
+  }
+
+  // Copie des comptes en cours (même nom, mot de passe, UUID, fin et data).
+  recevoirComptes(liste, r) {
+    const crees = [];
+    for (const x of liste) {
+      const rv = this.base.revendeurParNom(String(x.revendeur || '').toLowerCase());
+      const refus = rv ? this.refusCompteRecu(x) : `revendeur « ${x.revendeur} » absent`;
+      if (refus) {
+        r.comptesIgnores.push(`${x.nom} (${refus})`);
+        continue;
+      }
+      try {
+        let protocoles = R.protocoles(x.protocoles);
+        if (protocoles.includes('zivpn') && !udp.motDePasseZivpnLibre(this.base, x.nom, x.motDePasse)) {
+          protocoles = protocoles.filter((v) => v !== 'zivpn');
+          if (!protocoles.length) protocoles = ['ssh'];
+          r.comptesIgnores.push(`${x.nom} (reçu sans ZiVPN : mot de passe déjà pris ici)`);
+        }
+        const uuidLibre = /^[0-9a-f-]{36}$/i.test(String(x.uuid || '')) && !this.base.d.comptes.some((c) => c.uuid === x.uuid);
+        const expire = Number(x.expire);
+        const quota = Number(x.quotaOctets);
+        const c = {
+          nom: String(x.nom),
+          motDePasse: String(x.motDePasse),
+          uuid: uuidLibre ? String(x.uuid) : crypto.randomUUID(),
+          lien: nouveauLien(),
+          revendeur: rv.id,
+          cree: Number(x.cree) || Date.now(),
+          expire: Number.isFinite(expire) && expire > 0 ? expire : null,
+          appareils: R.entier(x.appareils ?? 1, 1, 10000, 'Appareils'),
+          quotaOctets: Number.isFinite(quota) && quota > 0 ? quota : null,
+          utilise: Math.max(0, Number(x.utilise) || 0),
+          protocoles,
+          bloque: !!x.bloque,
+          test: !!x.test,
+          note: R.texteCourt(x.note),
+        };
+        systeme.creerUtilisateur(c.nom, c.motDePasse, c.expire, { motDePasseApres: true });
+        this.base.ajouterCompte(c);
+        crees.push(c);
+      } catch (e) {
+        r.comptesIgnores.push(`${x.nom} (${e.message})`);
+      }
+    }
+    try {
+      systeme.changerMotsDePasse(crees);
+    } catch (e) {
+      r.comptesIgnores.push(`mots de passe : ${e.message}`);
+    }
+    if (crees.length) {
+      this.uids = systeme.utilisateursCorridor();
+      this.ombre = systeme.ombre([...this.uids.keys()]);
+    }
+    r.comptes = crees.length;
   }
 
   recevoirRevendeurs(acteur, p) {
@@ -1337,11 +1446,15 @@ class Agent {
     const parNom = new Map(f.revendeurs.map((x) => [x.nom, x]));
     const profondeur = (x, n = 0) => (x.parent && parNom.has(x.parent) && n < 20 ? profondeur(parNom.get(x.parent), n + 1) : n);
     const liste = f.revendeurs.filter((x) => voulus.has(String(x.nom))).sort((a, b) => profondeur(a) - profondeur(b));
-    const r = { recus: [], seuls: [], ignores: [] };
+    const r = { recus: [], dejaLa: [], seuls: [], ignores: [], comptes: 0, comptesIgnores: [] };
     for (const x of liste) {
       const refus = this.refusRevendeur(x);
       if (refus) {
         r.ignores.push(`${x.nom} (${refus})`);
+        continue;
+      }
+      if (this.base.revendeurParNom(String(x.nom).toLowerCase())) {
+        r.dejaLa.push(String(x.nom).toLowerCase());
         continue;
       }
       try {
@@ -1369,9 +1482,18 @@ class Agent {
         r.ignores.push(`${x.nom} (${e.message})`);
       }
     }
+    // Les comptes des revendeurs cochés (reçus maintenant ou déjà là).
+    if (p.avecComptes) {
+      const leurs = new Set([...r.recus, ...r.dejaLa]);
+      this.recevoirComptes(f.comptes.filter((c) => leurs.has(String(c.revendeur || '').toLowerCase())), r);
+    }
     this.base.noter(this.qui(acteur), 'revendeurs_recus',
-      `${r.recus.length} revendeur(s) reçu(s)${f.source ? ` de ${f.source}` : ''} : ${r.recus.join(', ') || 'aucun'}${r.ignores.length ? ` ; ${r.ignores.length} ignoré(s)` : ''}`);
+      `${r.recus.length} revendeur(s) reçu(s)${f.source ? ` de ${f.source}` : ''} : ${r.recus.join(', ') || 'aucun'}${r.ignores.length ? ` ; ${r.ignores.length} ignoré(s)` : ''}${p.avecComptes ? ` ; ${r.comptes} compte(s) copié(s)${r.comptesIgnores.length ? `, ${r.comptesIgnores.length} remarque(s)` : ''}` : ''}`);
     this.base.sauverMaintenant();
+    if (r.comptes) {
+      this.appliquerEtats();
+      this.planifierSynchro();
+    }
     return r;
   }
 

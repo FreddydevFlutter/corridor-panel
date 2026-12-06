@@ -79,8 +79,11 @@ liens V2Ray.
   on coche les revendeurs (leurs sous-revendeurs suivent). Leurs comptes en
   cours restent sur l'ancien serveur jusqu'à leur fin, même si leur compte
   revendeur y expire. En revanche, ils ne peuvent plus y créer ni y prolonger
-  de comptes. Un fichier les recrée sur le nouveau
-  serveur, avec les mêmes noms, mots de passe et limites, et sans les comptes.
+  de comptes. Un fichier les recrée sur le nouveau serveur, avec les mêmes
+  noms, mots de passe et limites. Si on le coche, ce fichier emporte aussi une
+  copie de leurs comptes en cours (même nom, mot de passe, fin et data
+  restante) : le client marche alors sur les deux serveurs pendant la
+  transition.
 - Certificat **Let's Encrypt** sans arrêter le service, renouvelé tout seul.
 - **Réseau** : BBR avec la file `fq`, et les paquets reçus répartis sur tous
   les processeurs (RPS/RFS) quand la carte du VPS n'a qu'une file ; l'agent
