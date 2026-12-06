@@ -77,8 +77,9 @@ liens V2Ray.
   dans le panel.
 - **Déplacer des revendeurs** vers un autre serveur (Serveur → Maintenance) :
   on coche les revendeurs (leurs sous-revendeurs suivent). Leurs comptes en
-  cours restent sur l'ancien serveur jusqu'à leur fin, mais ils ne peuvent
-  plus en créer de nouveaux là-bas. Un fichier les recrée sur le nouveau
+  cours restent sur l'ancien serveur jusqu'à leur fin, même si leur compte
+  revendeur y expire. En revanche, ils ne peuvent plus y créer ni y prolonger
+  de comptes. Un fichier les recrée sur le nouveau
   serveur, avec les mêmes noms, mots de passe et limites, et sans les comptes.
 - Certificat **Let's Encrypt** sans arrêter le service, renouvelé tout seul.
 - **Réseau** : BBR avec la file `fq`, et les paquets reçus répartis sur tous

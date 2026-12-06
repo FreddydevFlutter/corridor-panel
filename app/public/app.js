@@ -431,8 +431,8 @@
       if (dep) {
         const lien = /^https?:\/\//i.test(dep.vers || '') ? `<a href="${esc(dep.vers)}" target="_blank" rel="noopener">${esc(dep.vers)}</a>` : esc(dep.vers || '');
         html += `<div class="encart attention">${langue === 'en'
-          ? `<b>You have moved to the new server</b>${lien ? ` : ${lien}` : ''}. Create your new accounts there. Your accounts on this server keep working until they end.`
-          : `<b>Vous êtes passé sur le nouveau serveur</b>${lien ? ` : ${lien}` : ''}. Créez-y vos nouveaux comptes. Vos comptes de ce serveur continuent jusqu'à leur fin.`}</div>`;
+          ? `<b>You have moved to the new server</b>${lien ? ` : ${lien}` : ''}. Create and renew your accounts there. Your accounts on this server keep working until they end, without extension.`
+          : `<b>Vous êtes passé sur le nouveau serveur</b>${lien ? ` : ${lien}` : ''}. Créez et renouvelez-y vos comptes. Vos comptes de ce serveur continuent jusqu'à leur fin, sans prolongation.`}</div>`;
       }
       html += `<div class="kpis">
         ${kpi(t('Comptes actifs'), k.actifs, `${k.total} ${langue === 'en' ? 'in total' : 'au total'} · ${k.expires} ${langue === 'en' ? 'expired' : 'expiré(s)'}`, I.comptes, 'p-accent')}
@@ -514,7 +514,7 @@
       <td data-l="${t('Protocoles')}">${c.protocoles.map((x) => `<span class="proto">${esc(x.toUpperCase())}</span>`).join('')}</td>
       <td><div class="actions-ligne">
         <button class="btn petit" data-action="fiche" title="${t('Fiche')}">${I.oeil}<span>${t('Fiche')}</span></button>
-        <button class="btn icone petit fantome" data-action="prolonger" title="${t('Prolonger')}">${I.horloge}</button>
+        ${admin() || !(S.profil.revendeur && S.profil.revendeur.deplace) ? `<button class="btn icone petit fantome" data-action="prolonger" title="${t('Prolonger')}">${I.horloge}</button>` : ''}
         <button class="btn icone petit fantome" data-action="modifier" title="${t('Modifier')}">${I.stylo}</button>
         <button class="btn icone petit fantome" data-action="bloquer" title="${c.bloque ? t('Débloquer') : t('Bloquer')}">${c.bloque ? I.ouvert : I.cadenas}</button>
         <button class="btn icone petit fantome" data-action="supprimer" title="${t('Supprimer')}">${I.poubelle}</button>
@@ -1062,8 +1062,8 @@
       </div></div>
       <div class="carte"><div class="carte-tete"><h3>${langue === 'en' ? 'Move resellers to another server' : 'Déplacer des revendeurs vers un autre serveur'}</h3></div><div class="carte-corps">
         <p class="muet petit">${langue === 'en'
-    ? 'On the old server: tick the resellers to move. Their running accounts stay here until they end (same address, same CDN for their customers); new accounts are made on the new server. You get a file: on the new server, “Receive resellers” with that file (same names, passwords and limits).'
-    : 'Sur l\'ancien serveur : cochez les revendeurs à déplacer. Leurs comptes en cours restent ici jusqu\'à leur fin (même adresse, même CDN pour leurs clients) ; les nouveaux comptes se font sur le nouveau serveur. Vous recevez un fichier : sur le nouveau serveur, « Recevoir des revendeurs » avec ce fichier (mêmes noms, mots de passe et limites).'}</p>
+    ? 'On the old server: tick the resellers to move. Their running accounts stay here until they end, without extension (same address, same CDN for their customers); new accounts and renewals are made on the new server. You get a file: on the new server, “Receive resellers” with that file (same names, passwords and limits).'
+    : 'Sur l\'ancien serveur : cochez les revendeurs à déplacer. Leurs comptes en cours restent ici jusqu\'à leur fin, sans prolongation (même adresse, même CDN pour leurs clients) ; les nouveaux comptes et les renouvellements se font sur le nouveau serveur. Vous recevez un fichier : sur le nouveau serveur, « Recevoir des revendeurs » avec ce fichier (mêmes noms, mots de passe et limites).'}</p>
         <div class="puces"><button class="btn" type="button" data-action="deplacer-revendeurs">${I.revendeurs}${langue === 'en' ? 'Choose resellers to move' : 'Choisir les revendeurs à déplacer'}</button>
           <label class="btn">${I.export}${langue === 'en' ? 'Receive resellers (file)' : 'Recevoir des revendeurs (fichier)'}<input type="file" accept=".json,application/json" class="cache" data-fichier="revendeurs"></label></div>
       </div></div>
@@ -1466,8 +1466,8 @@
       titre: en ? 'Move resellers to another server' : 'Déplacer des revendeurs vers un autre serveur',
       large: true,
       corps: `<div class="encart">${en
-        ? 'The ticked resellers <b>keep their running accounts on this server</b> until they end (same address, same CDN for their customers). They can no longer create accounts or sub-resellers here: they do it on the new server. A reseller takes its sub-resellers along.'
-        : 'Les revendeurs cochés <b>gardent leurs comptes en cours sur ce serveur</b> jusqu\'à leur fin (même adresse, même CDN pour leurs clients). Ils ne peuvent plus créer de comptes ni de sous-revendeurs ici : ils le font sur le nouveau serveur. Un revendeur emmène ses sous-revendeurs.'}</div>
+        ? 'The ticked resellers <b>keep their running accounts on this server</b> until they end (same address, same CDN for their customers). They can no longer create, extend accounts or create sub-resellers here: they do it on the new server. A reseller takes its sub-resellers along.'
+        : 'Les revendeurs cochés <b>gardent leurs comptes en cours sur ce serveur</b> jusqu\'à leur fin (même adresse, même CDN pour leurs clients). Ils ne peuvent plus y créer ni prolonger de comptes, ni créer de sous-revendeurs : ils le font sur le nouveau serveur. Un revendeur emmène ses sous-revendeurs.'}</div>
         <div class="champ"><label>${en ? 'New panel address (shown to the moved resellers)' : 'Adresse du nouveau panel (montrée aux revendeurs déplacés)'}</label><input class="entree" id="dep-vers" placeholder="https://…:2087" value="${esc(lireLocal('corridor-deplacement-vers') || '')}" autocomplete="off" autocapitalize="none"></div>
         <div class="barre-outils"><div class="recherche">${I.loupe}<input class="entree" id="dep-q" placeholder="${t('Rechercher')}…" autocomplete="off"></div></div>
         <div class="table-enveloppe nova-liste"><table class="liste"><thead><tr><th class="case"></th><th>${t('Revendeur')}</th><th>${en ? 'Running accounts' : 'Comptes en cours'}</th><th>${t('État')}</th></tr></thead><tbody id="dep-lignes"></tbody></table></div>`,
@@ -1512,8 +1512,8 @@
       ecrireLocal('corridor-deplacement-vers', vers);
       const enCours = liste.reduce((s, r) => s + r.stats.actifs, 0);
       if (!(await confirmer(en
-        ? `Move ${noms}?<br><br>Their ${enCours} running account(s) stay on this server until they end. New accounts will be made on the new server. You will get a file to give to the new server (Maintenance → Receive resellers).`
-        : `Déplacer ${noms} ?<br><br>Leurs ${enCours} compte(s) en cours restent sur ce serveur jusqu'à leur fin. Les nouveaux comptes se feront sur le nouveau serveur. Vous allez recevoir un fichier à donner au nouveau serveur (Maintenance → Recevoir des revendeurs).`, { bouton: en ? 'Move' : 'Déplacer', danger: false }))) return;
+        ? `Move ${noms}?<br><br>Their ${enCours} running account(s) stay on this server until they end, without extension. New accounts and renewals will be made on the new server. You will get a file to give to the new server (Maintenance → Receive resellers).`
+        : `Déplacer ${noms} ?<br><br>Leurs ${enCours} compte(s) en cours restent sur ce serveur jusqu'à leur fin, sans prolongation. Les nouveaux comptes et les renouvellements se feront sur le nouveau serveur. Vous allez recevoir un fichier à donner au nouveau serveur (Maintenance → Recevoir des revendeurs).`, { bouton: en ? 'Move' : 'Déplacer', danger: false }))) return;
       const r = await essayer(() => api('revendeurs.deplacer', { ids, vers }), ok);
       if (!r) return;
       telecharger(r.nom, r.contenu);

@@ -81,7 +81,11 @@ function etatCompte(c, base, maintenant = Date.now()) {
   if (c.bloque) return 'bloque';
   if (c.revendeur) {
     const r = base.revendeur(c.revendeur);
-    if (!r || etatRevendeur(r, maintenant, base) !== 'actif') return 'revendeur';
+    if (!r) return 'revendeur';
+    // Revendeur passé sur un autre serveur : la fin de son compte revendeur ici
+    // ne coupe pas ses clients (leurs forfaits vont jusqu'au bout) ; un blocage, si.
+    const e = etatRevendeur(r, maintenant, base);
+    if (e === 'bloque' || (e !== 'actif' && !deplacement(r, base))) return 'revendeur';
   }
   if (c.expire && c.expire <= maintenant) return 'expire';
   if (c.quotaOctets && c.utilise >= c.quotaOctets) return 'quota';
@@ -124,11 +128,15 @@ function deplacement(r, base = null) {
   return null;
 }
 
-function verifierPasDeplace(r, base) {
+// action : 'creer' (comptes, tests, sous-revendeurs) ou 'prolonger'.
+function verifierPasDeplace(r, base, action = 'creer') {
   const d = deplacement(r, base);
-  if (d) {
-    erreur(`Vous êtes passé sur le nouveau serveur${d.vers ? ` (${d.vers})` : ''} : créez-y vos nouveaux comptes. Ceux d'ici continuent jusqu'à leur fin.`);
+  if (!d) return;
+  const ou = `Vous êtes passé sur le nouveau serveur${d.vers ? ` (${d.vers})` : ''}`;
+  if (action === 'prolonger') {
+    erreur(`${ou} : les comptes d'ici ne se prolongent plus. Ils continuent jusqu'à leur fin ; renouvelez le client sur le nouveau serveur.`);
   }
+  erreur(`${ou} : créez-y vos nouveaux comptes. Ceux d'ici continuent jusqu'à leur fin.`);
 }
 
 // Avec la base, un sous-revendeur s'arrête aussi quand un revendeur au-dessus

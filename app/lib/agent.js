@@ -727,6 +727,8 @@ class Agent {
       if (!Number.isFinite(fin) || fin < 0) throw new ErreurCorridor('Date de fin invalide.');
     }
     if (fin !== null && r) R.verifierFinCompte(r, fin);
+    // Revendeur déplacé : la fin peut avancer, pas reculer.
+    if (fin !== null && r && fin > (c.expire || 0)) R.verifierPasDeplace(r, this.base, 'prolonger');
     const mdp = p.motDePasse ? R.motDePasse(p.motDePasse) : null;
     const zivpn = nouveau.protocoles.includes('zivpn');
     if (zivpn && !udp.motDePasseZivpnLibre(this.base, c.nom, mdp || c.motDePasse)) {
@@ -766,6 +768,7 @@ class Agent {
     const c = this.compteGerable(acteur, p.nom);
     const jours = R.entier(p.jours, 1, 3650, 'Jours à ajouter');
     const r = this.revendeurDe(acteur);
+    if (r) R.verifierPasDeplace(r, this.base, 'prolonger');
     if (r) R.verifierRevendeur(r, this.base, { appareils: c.appareils, quotaOctets: c.quotaOctets, protocoles: c.protocoles, jours }, c);
     const depart = Math.max(Date.now(), c.expire || 0);
     c.expire = depart + jours * JOUR;
