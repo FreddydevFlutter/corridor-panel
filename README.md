@@ -69,7 +69,10 @@ liens V2Ray.
   tard (`/limites nom comptes appareils Go`, « - » pour ne pas changer, 0 pour
   illimité). Une fiche trop longue pour un seul message Telegram part en
   plusieurs, avec tous ses liens ; liens V2Ray, payload et lignes HTTP Custom
-  se copient d'un appui.
+  se copient d'un appui. `/delier` retire la discussion qui l'envoie (elle se
+  relie avec `/lier CODE`) ; `/detacher oui` (administrateur) libère le robot
+  de ce serveur : jeton oublié, discussions déliées, pour le coller dans
+  **Serveur > Telegram** d'un autre serveur et s'y lier avec son code.
 - **Anti-robots** : une adresse qui rate trop de mots de passe SSH est
   bloquée sur le port SSH direct (jamais les clients qui passent par
   payload, SSL ou CDN).
