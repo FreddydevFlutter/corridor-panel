@@ -431,6 +431,7 @@ class Agent {
       tests: !!r.tests,
       note: r.note || '',
       cree: r.cree,
+      deplace: R.deplacement(r, this.base),
       stats: R.statsRevendeur(r, this.base, enLigne),
     };
   }
@@ -646,6 +647,10 @@ class Agent {
       const rv = this.base.revendeur(p.revendeur);
       if (!rv) throw new ErreurCorridor('Revendeur introuvable.');
       revendeur = rv.id;
+    }
+    if (r) R.verifierPasDeplace(r, this.base);
+    else if (revendeur && R.deplacement(this.base.revendeur(revendeur), this.base)) {
+      throw new ErreurCorridor('Ce revendeur est passé sur un autre serveur : annulez son déplacement (Serveur → Maintenance) pour lui créer des comptes ici.');
     }
     if (r) R.verifierRevendeur(r, this.base, champs);
     if (champs.protocoles.includes('zivpn') && !udp.motDePasseZivpnLibre(this.base, nom, champs.motDePasse)) {
@@ -1067,6 +1072,7 @@ class Agent {
     if (parent && !parent.creerRevendeurs) {
       throw new ErreurCorridor(`Vous ne pouvez pas créer de revendeurs : demandez-le à ${parent.parent ? 'votre revendeur' : 'l\'administrateur'}.`, 403);
     }
+    if (parent) R.verifierPasDeplace(parent, this.base);
     const nom = this.nomPanel(p.nom);
     const mdp = String(p.motDePasse || '') || motDePasseAleatoire(10);
     if (mdp.length < 6) throw new ErreurCorridor('Mot de passe du revendeur : 6 caractères au moins.');
@@ -1180,6 +1186,190 @@ class Agent {
     this.base.sauverMaintenant();
     this.planifierSynchro();
     return { ok: true };
+  }
+
+  // --- Déplacement de revendeurs vers un autre serveur -----------------------
+  //
+  // Sur l'ancien serveur, les revendeurs cochés (et tous leurs sous-revendeurs)
+  // ne créent plus rien, mais leurs comptes en cours continuent jusqu'à leur
+  // fin (même adresse, même CDN pour les clients). Le fichier rendu les recrée
+  // sur le nouveau serveur : mêmes noms, mots de passe et limites, sans comptes.
+
+  // Les revendeurs choisis et leurs sous-revendeurs, parents d'abord.
+  avecSousRevendeurs(ids) {
+    const choisis = [];
+    const vus = new Set();
+    const file = ids.map(Number);
+    while (file.length) {
+      const id = file.shift();
+      if (vus.has(id)) continue;
+      vus.add(id);
+      const r = this.revendeurParId(id);
+      choisis.push(r);
+      for (const x of this.base.sousRevendeursDe(r.id)) file.push(x.id);
+    }
+    return choisis;
+  }
+
+  fichierRevendeurs(liste) {
+    const g = this.base.reglages;
+    const maintenant = Date.now();
+    return {
+      corridor: 'revendeurs',
+      format: 1,
+      depuis: g.domaine || g.ip || '',
+      le: maintenant,
+      revendeurs: liste.map((r) => {
+        const parent = r.parent ? this.base.revendeur(r.parent) : null;
+        return {
+          nom: r.nom,
+          hash: r.hash,
+          parent: parent ? parent.nom : null,
+          bloque: !!r.bloque,
+          expire: r.expire || null,
+          limiteComptes: r.limiteComptes,
+          limiteAppareils: r.limiteAppareils || null,
+          quotaOctets: r.quotaOctets || null,
+          dureeMaxJours: r.dureeMaxJours || null,
+          protocoles: r.protocoles,
+          tests: !!r.tests,
+          creerRevendeurs: !!r.creerRevendeurs,
+          note: r.note || '',
+          cree: r.cree || null,
+          enCours: this.base.comptesDe(r.id).filter((c) => !c.expire || c.expire > maintenant).length,
+        };
+      }),
+    };
+  }
+
+  deplacerRevendeurs(acteur, p) {
+    const ids = Array.isArray(p.ids) ? p.ids : [];
+    if (!ids.length) throw new ErreurCorridor('Aucun revendeur coché.');
+    const liste = this.avecSousRevendeurs(ids);
+    const vers = R.texteCourt(p.vers, 200);
+    const le = Date.now();
+    for (const r of liste) r.deplace = { vers, le };
+    const enCours = liste.reduce((n, r) => n + this.base.comptesDe(r.id).filter((c) => !c.expire || c.expire > le).length, 0);
+    this.base.noter(this.qui(acteur), 'revendeurs_deplaces',
+      `${liste.length} revendeur(s) passé(s) sur un autre serveur${vers ? ` (${vers})` : ''} : ${liste.map((r) => r.nom).join(', ')} ; ${enCours} compte(s) en cours restent ici jusqu'à leur fin`);
+    this.base.sauverMaintenant();
+    return {
+      nom: `revendeurs-deplaces-${new Date(le).toISOString().slice(0, 10)}.json`,
+      contenu: JSON.stringify(this.fichierRevendeurs(liste), null, 1),
+      revendeurs: liste.length,
+      enCours,
+    };
+  }
+
+  annulerDeplacement(acteur, p) {
+    const ids = Array.isArray(p.ids) ? p.ids : [];
+    if (!ids.length) throw new ErreurCorridor('Aucun revendeur coché.');
+    const liste = this.avecSousRevendeurs(ids).filter((r) => r.deplace);
+    for (const r of liste) delete r.deplace;
+    this.base.noter(this.qui(acteur), 'revendeurs_ramenes', `Déplacement annulé : ${liste.map((r) => r.nom).join(', ') || 'aucun'}`);
+    this.base.sauverMaintenant();
+    return { revendeurs: liste.length };
+  }
+
+  // Sur le nouveau serveur : un fichier de déplacement, ou une sauvegarde
+  // complète de CORRIDOR (seuls ses revendeurs sont repris, sans comptes).
+  lireFichierRevendeurs(contenu) {
+    let d;
+    try {
+      d = typeof contenu === 'string' ? JSON.parse(contenu) : contenu;
+    } catch {
+      throw new ErreurCorridor('Fichier illisible : ce n\'est pas un fichier de CORRIDOR.');
+    }
+    if (!d || !Array.isArray(d.revendeurs)) throw new ErreurCorridor('Ce fichier ne contient pas de revendeurs de CORRIDOR.');
+    if (d.corridor === 'revendeurs') return { source: String(d.depuis || ''), deplacement: true, revendeurs: d.revendeurs };
+    const maintenant = Date.now();
+    const noms = new Map(d.revendeurs.map((r) => [Number(r.id), r.nom]));
+    const comptes = Array.isArray(d.comptes) ? d.comptes : [];
+    const g = d.reglages || {};
+    return {
+      source: String(g.domaine || g.ip || ''),
+      deplacement: false,
+      revendeurs: d.revendeurs.map((r) => ({
+        ...r,
+        parent: r.parent ? noms.get(Number(r.parent)) || null : null,
+        enCours: comptes.filter((c) => c.revendeur === r.id && (!c.expire || c.expire > maintenant)).length,
+      })),
+    };
+  }
+
+  refusRevendeur(x) {
+    const nom = String((x && x.nom) || '').toLowerCase();
+    if (!/^[a-z0-9][a-z0-9_.-]{2,31}$/.test(nom)) return 'nom invalide';
+    if (!String(x.hash || '').startsWith('scrypt$')) return 'mot de passe absent';
+    if (this.base.adminParNom(nom)) return 'nom d\'un administrateur ici';
+    if (this.base.revendeurParNom(nom)) return 'déjà sur ce serveur';
+    return null;
+  }
+
+  apercuRevendeurs(acteur, p) {
+    if (!p.contenu) throw new ErreurCorridor('Fichier vide.');
+    const f = this.lireFichierRevendeurs(p.contenu);
+    if (!f.revendeurs.length) throw new ErreurCorridor('Aucun revendeur dans ce fichier.');
+    return {
+      source: f.source,
+      deplacement: f.deplacement,
+      revendeurs: f.revendeurs.map((x) => ({
+        nom: String(x.nom || ''),
+        parent: x.parent || null,
+        enCours: Number(x.enCours) || 0,
+        expire: Number(x.expire) || null,
+        limiteComptes: Number(x.limiteComptes) || 0,
+        bloque: !!x.bloque,
+        refus: this.refusRevendeur(x),
+      })),
+    };
+  }
+
+  recevoirRevendeurs(acteur, p) {
+    if (!p.contenu) throw new ErreurCorridor('Fichier vide.');
+    const f = this.lireFichierRevendeurs(p.contenu);
+    const voulus = new Set((Array.isArray(p.noms) ? p.noms : []).map(String));
+    if (!voulus.size) throw new ErreurCorridor('Aucun revendeur coché.');
+    // Les parents d'abord, pour y rattacher leurs sous-revendeurs.
+    const parNom = new Map(f.revendeurs.map((x) => [x.nom, x]));
+    const profondeur = (x, n = 0) => (x.parent && parNom.has(x.parent) && n < 20 ? profondeur(parNom.get(x.parent), n + 1) : n);
+    const liste = f.revendeurs.filter((x) => voulus.has(String(x.nom))).sort((a, b) => profondeur(a) - profondeur(b));
+    const r = { recus: [], seuls: [], ignores: [] };
+    for (const x of liste) {
+      const refus = this.refusRevendeur(x);
+      if (refus) {
+        r.ignores.push(`${x.nom} (${refus})`);
+        continue;
+      }
+      try {
+        const nom = String(x.nom).toLowerCase();
+        const limites = this.lireRevendeur(x, {});
+        const quota = Number(x.quotaOctets);
+        limites.quotaOctets = Number.isFinite(quota) && quota > 0 ? quota : null;
+        const parent = x.parent ? this.base.revendeurParNom(String(x.parent).toLowerCase()) : null;
+        const expire = Number(x.expire);
+        this.base.d.revendeurs.push({
+          id: this.base.nouvelId(),
+          nom,
+          hash: String(x.hash),
+          ver: 1,
+          bloque: !!x.bloque,
+          expire: Number.isFinite(expire) && expire > 0 ? expire : null,
+          consommeSupprimes: 0,
+          cree: Number(x.cree) || Date.now(),
+          parent: parent ? parent.id : null,
+          ...limites,
+        });
+        r.recus.push(nom);
+        if (x.parent && !parent) r.seuls.push(`${nom} (sans « ${x.parent} » : rattaché à l'administrateur)`);
+      } catch (e) {
+        r.ignores.push(`${x.nom} (${e.message})`);
+      }
+    }
+    this.base.noter(this.qui(acteur), 'revendeurs_recus',
+      `${r.recus.length} revendeur(s) reçu(s)${f.source ? ` de ${f.source}` : ''} : ${r.recus.join(', ') || 'aucun'}${r.ignores.length ? ` ; ${r.ignores.length} ignoré(s)` : ''}`);
+    this.base.sauverMaintenant();
+    return r;
   }
 
   // --- Administrateurs ------------------------------------------------------
@@ -1707,6 +1897,10 @@ const ACTIONS = {
   'revendeurs.prolonger': { role: 'tous', f(a, p) { return this.prolongerRevendeur(a, p); } },
   'revendeurs.bloquer': { role: 'tous', f(a, p) { return this.bloquerRevendeur(a, p); } },
   'revendeurs.supprimer': { role: 'tous', f(a, p) { return this.supprimerRevendeur(a, p); } },
+  'revendeurs.deplacer': { role: 'admin', f(a, p) { return this.deplacerRevendeurs(a, p); } },
+  'revendeurs.deplacer.annuler': { role: 'admin', f(a, p) { return this.annulerDeplacement(a, p); } },
+  'revendeurs.recevoir.apercu': { role: 'admin', f(a, p) { return this.apercuRevendeurs(a, p); } },
+  'revendeurs.recevoir': { role: 'admin', f(a, p) { return this.recevoirRevendeurs(a, p); } },
   'admins.liste': { role: 'admin', f() { return this.listeAdmins(); } },
   'admins.creer': { role: 'admin', f(a, p) { return this.creerAdmin(a, p); } },
   'admins.supprimer': { role: 'admin', f(a, p) { return this.supprimerAdmin(a, p); } },

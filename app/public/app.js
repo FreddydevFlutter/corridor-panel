@@ -426,6 +426,14 @@
       const k = d.comptes;
       let html = entete(t('Tableau de bord'), admin() ? `${esc(d.systeme.domaine || d.systeme.ip)} · ${esc(d.systeme.nom)}` : `${t('Revendeur')} · ${esc(S.profil.nom)}`,
         `<button class="btn primaire" data-action="nouveau">${I.plus}${t('Nouveau compte')}</button>`);
+      // Revendeur passé sur un autre serveur : ses comptes d'ici continuent.
+      const dep = !admin() && S.profil.revendeur && S.profil.revendeur.deplace;
+      if (dep) {
+        const lien = /^https?:\/\//i.test(dep.vers || '') ? `<a href="${esc(dep.vers)}" target="_blank" rel="noopener">${esc(dep.vers)}</a>` : esc(dep.vers || '');
+        html += `<div class="encart attention">${langue === 'en'
+          ? `<b>You have moved to the new server</b>${lien ? ` : ${lien}` : ''}. Create your new accounts there. Your accounts on this server keep working until they end.`
+          : `<b>Vous êtes passé sur le nouveau serveur</b>${lien ? ` : ${lien}` : ''}. Créez-y vos nouveaux comptes. Vos comptes de ce serveur continuent jusqu'à leur fin.`}</div>`;
+      }
       html += `<div class="kpis">
         ${kpi(t('Comptes actifs'), k.actifs, `${k.total} ${langue === 'en' ? 'in total' : 'au total'} · ${k.expires} ${langue === 'en' ? 'expired' : 'expiré(s)'}`, I.comptes, 'p-accent')}
         ${kpi(t('En ligne'), k.enLigne, `${k.connexions} ${langue === 'en' ? 'connection(s)' : 'connexion(s)'}`, I.signal, 'p-vert')}
@@ -794,7 +802,7 @@
     c.innerHTML = `${entete(estAdmin ? t('Revendeurs') : t('Sous-revendeurs'), sousTitre,
       peutCreer ? `<button class="btn primaire" data-action="nouveau-revendeur">${I.plus}${t('Nouveau revendeur')}</button>` : '')}
       ${S.revendeurs.length ? `<div class="grille-cartes">${S.revendeurs.map((x) => `<div class="carte revendeur" data-id="${x.id}">
-        <div class="carte-tete"><div><h3>🏪 ${esc(x.nom)} <span class="badge b-${x.etat === 'actif' ? 'actif' : 'expire'}">${esc(x.etat)}</span></h3>
+        <div class="carte-tete"><div><h3>🏪 ${esc(x.nom)} <span class="badge b-${x.etat === 'actif' ? 'actif' : 'expire'}">${esc(x.etat)}</span>${x.deplace ? ` <span class="badge b-neutre" title="${esc(x.deplace.vers || '')}">${langue === 'en' ? 'moved' : 'déplacé'}</span>` : ''}</h3>
           <div class="meta">${t('Fin')} : ${fmtDate(x.expire)} (${reste(x.expire)}) · ${x.stats.enLigne} ${t('En ligne').toLowerCase()}${estAdmin && x.parent ? ` · ${langue === 'en' ? 'under' : 'sous'} ${esc(x.parent.nom)}` : ''}${x.stats.sousRevendeurs ? ` · ${x.stats.sousRevendeurs} ${t('Sous-revendeurs').toLowerCase()}` : ''}</div></div></div>
         <div class="carte-corps">
           ${limite(t('Comptes'), x.stats.comptesEngages, x.limiteComptes)}
@@ -1052,6 +1060,13 @@
         <div class="puces"><button class="btn" type="button" data-action="sauvegarde">${I.export}${t('Télécharger la sauvegarde')}</button>
           <label class="btn">${I.relance}${t('Restaurer une sauvegarde')}<input type="file" accept=".json,application/json" class="cache" data-fichier="restaurer"></label></div>
       </div></div>
+      <div class="carte"><div class="carte-tete"><h3>${langue === 'en' ? 'Move resellers to another server' : 'Déplacer des revendeurs vers un autre serveur'}</h3></div><div class="carte-corps">
+        <p class="muet petit">${langue === 'en'
+    ? 'On the old server: tick the resellers to move. Their running accounts stay here until they end (same address, same CDN for their customers); new accounts are made on the new server. You get a file: on the new server, “Receive resellers” with that file (same names, passwords and limits).'
+    : 'Sur l\'ancien serveur : cochez les revendeurs à déplacer. Leurs comptes en cours restent ici jusqu\'à leur fin (même adresse, même CDN pour leurs clients) ; les nouveaux comptes se font sur le nouveau serveur. Vous recevez un fichier : sur le nouveau serveur, « Recevoir des revendeurs » avec ce fichier (mêmes noms, mots de passe et limites).'}</p>
+        <div class="puces"><button class="btn" type="button" data-action="deplacer-revendeurs">${I.revendeurs}${langue === 'en' ? 'Choose resellers to move' : 'Choisir les revendeurs à déplacer'}</button>
+          <label class="btn">${I.export}${langue === 'en' ? 'Receive resellers (file)' : 'Recevoir des revendeurs (fichier)'}<input type="file" accept=".json,application/json" class="cache" data-fichier="revendeurs"></label></div>
+      </div></div>
       <div class="carte"><div class="carte-tete"><h3>${t('Importer NOVA XTUNNEL (users.db)')}</h3></div><div class="carte-corps">
         <p class="muet petit">${langue === 'en' ? 'You pick the accounts to bring: same names, passwords, end dates, devices and data. Nothing is imported before you confirm.' : 'Vous cochez les comptes à reprendre : mêmes noms, mots de passe, dates de fin, appareils et data. Rien n\'est importé avant votre confirmation.'}</p>
         <div class="puces"><button class="btn" type="button" data-action="nova-vps">${I.serveur}${langue === 'en' ? 'NOVA file already on this VPS' : 'Fichier de NOVA déjà sur ce VPS'}</button>
@@ -1304,6 +1319,7 @@
       if (r) { S.reglages.travaux[`module_${el.dataset.module}`] = r.travail; dessinerServeur(); }
     },
     'nova-vps'() { choisirNova({ surLeVps: true }); },
+    'deplacer-revendeurs'() { choisirDeplacement(); },
     async 'telegram-delier'(el) {
       if (!(await confirmer(langue === 'en' ? 'Remove this chat? It will no longer control the bot.' : 'Retirer cette discussion ? Elle ne commandera plus le robot.'))) return;
       if (await essayer(() => api('telegram.delier', { id: Number(el.dataset.id) }), el)) pageServeur();
@@ -1395,8 +1411,164 @@
       if (r) { toast(`${r.comptes} ${langue === 'en' ? 'account(s) restored' : 'compte(s) restauré(s)'}`); pageServeur(); }
     } else if (champ.dataset.fichier === 'nova') {
       choisirNova({ contenu });
+    } else if (champ.dataset.fichier === 'revendeurs') {
+      recevoirRevendeurs(contenu);
     }
   });
+
+  // Déplacer des revendeurs vers un autre serveur : cases à cocher (un
+  // revendeur emmène ses sous-revendeurs), puis le fichier pour le nouveau.
+  async function choisirDeplacement() {
+    const d = await essayer(() => api('revendeurs.liste'));
+    if (!d) return;
+    const en = langue === 'en';
+    const tous = d.revendeurs;
+    if (!tous.length) { toast(en ? 'No reseller yet.' : 'Aucun revendeur pour l\'instant.', 'ko'); return; }
+    const parId = new Map(tous.map((r) => [r.id, r]));
+    const parentDe = (r) => (r.parent && parId.get(r.parent.id)) || null;
+    const enfants = new Map();
+    for (const r of tous) {
+      const p = parentDe(r) ? r.parent.id : 0;
+      if (!enfants.has(p)) enfants.set(p, []);
+      enfants.get(p).push(r);
+    }
+    // L'arbre à plat : chaque revendeur suivi de ses sous-revendeurs.
+    const ordre = [];
+    const vus = new Set();
+    const parcourir = (id, prof) => {
+      for (const r of (enfants.get(id) || []).sort((a, b) => a.nom.localeCompare(b.nom))) {
+        if (vus.has(r.id)) continue;
+        vus.add(r.id);
+        ordre.push({ r, prof });
+        parcourir(r.id, prof + 1);
+      }
+    };
+    parcourir(0, 0);
+    for (const r of tous) if (!vus.has(r.id)) ordre.push({ r, prof: 0 });
+    const coches = new Set();
+    // Coché parce qu'un revendeur au-dessus de lui l'est : il le suit.
+    const suit = (r) => {
+      const v = new Set();
+      for (let p = parentDe(r); p && !v.has(p.id); p = parentDe(p)) {
+        if (coches.has(p.id)) return true;
+        v.add(p.id);
+      }
+      return false;
+    };
+    const emmenes = () => {
+      const s = new Set();
+      const ajouter = (id) => { if (s.has(id)) return; s.add(id); for (const x of enfants.get(id) || []) ajouter(x.id); };
+      for (const id of coches) ajouter(id);
+      return s;
+    };
+    let q = '';
+    const f = fenetre({
+      titre: en ? 'Move resellers to another server' : 'Déplacer des revendeurs vers un autre serveur',
+      large: true,
+      corps: `<div class="encart">${en
+        ? 'The ticked resellers <b>keep their running accounts on this server</b> until they end (same address, same CDN for their customers). They can no longer create accounts or sub-resellers here: they do it on the new server. A reseller takes its sub-resellers along.'
+        : 'Les revendeurs cochés <b>gardent leurs comptes en cours sur ce serveur</b> jusqu\'à leur fin (même adresse, même CDN pour leurs clients). Ils ne peuvent plus créer de comptes ni de sous-revendeurs ici : ils le font sur le nouveau serveur. Un revendeur emmène ses sous-revendeurs.'}</div>
+        <div class="champ"><label>${en ? 'New panel address (shown to the moved resellers)' : 'Adresse du nouveau panel (montrée aux revendeurs déplacés)'}</label><input class="entree" id="dep-vers" placeholder="https://…:2087" value="${esc(lireLocal('corridor-deplacement-vers') || '')}" autocomplete="off" autocapitalize="none"></div>
+        <div class="barre-outils"><div class="recherche">${I.loupe}<input class="entree" id="dep-q" placeholder="${t('Rechercher')}…" autocomplete="off"></div></div>
+        <div class="table-enveloppe nova-liste"><table class="liste"><thead><tr><th class="case"></th><th>${t('Revendeur')}</th><th>${en ? 'Running accounts' : 'Comptes en cours'}</th><th>${t('État')}</th></tr></thead><tbody id="dep-lignes"></tbody></table></div>`,
+      pied: `<button class="btn" data-fermer>${t('Annuler')}</button><button class="btn" data-dep-annuler disabled>${en ? 'Bring back here' : 'Annuler le déplacement'}</button><button class="btn primaire" data-dep-ok disabled>${en ? 'Move' : 'Déplacer'} <b id="dep-n">0</b></button>`,
+    });
+    const dessiner = () => {
+      const l = ordre.filter(({ r }) => !q || r.nom.includes(q));
+      $('#dep-lignes', f).innerHTML = l.map(({ r, prof }) => {
+        const herite = suit(r);
+        const etat = r.deplace
+          ? `<span class="badge b-neutre" title="${esc(r.deplace.vers || '')}">${en ? 'moved' : 'déplacé'} · ${fmtDate(r.deplace.le, false)}</span>`
+          : `<span class="badge b-actif">${en ? 'here' : 'ici'}</span>`;
+        return `<tr><td class="case"><input type="checkbox" data-dep="${r.id}" ${coches.has(r.id) || herite ? 'checked' : ''} ${herite ? 'disabled' : ''} aria-label="${esc(r.nom)}"></td>
+          <td>${'&nbsp;&nbsp;&nbsp;&nbsp;'.repeat(prof)}${prof ? '↳ ' : ''}<b>${esc(r.nom)}</b>${herite ? ` <span class="petit muet">${en ? 'follows its reseller' : 'suit son revendeur'}</span>` : ''}</td>
+          <td>${r.stats.actifs} <span class="petit muet">/ ${r.stats.comptes}</span></td><td>${etat}</td></tr>`;
+      }).join('') || `<tr><td colspan="4"><div class="vide">${en ? 'No reseller' : 'Aucun revendeur'}</div></td></tr>`;
+      const n = emmenes();
+      $('#dep-n', f).textContent = n.size;
+      $('[data-dep-ok]', f).disabled = n.size === 0;
+      $('[data-dep-annuler]', f).disabled = ![...n].some((id) => parId.get(id).deplace);
+    };
+    dessiner();
+    $('#dep-q', f).addEventListener('input', (e) => { q = e.target.value.trim().toLowerCase(); dessiner(); });
+    f.addEventListener('click', async (e) => {
+      const c = e.target.closest('[data-dep]');
+      if (c) { const id = Number(c.dataset.dep); if (c.checked) coches.add(id); else coches.delete(id); dessiner(); return; }
+      const ok = e.target.closest('[data-dep-ok]');
+      const ann = e.target.closest('[data-dep-annuler]');
+      if ((!ok && !ann) || (ok || ann).disabled) return;
+      const ids = [...coches].filter((id) => !suit(parId.get(id)));
+      const liste = [...emmenes()].map((id) => parId.get(id));
+      const noms = liste.map((r) => `<b>${esc(r.nom)}</b>`).join(', ');
+      if (ann) {
+        if (!(await confirmer(en ? `Bring ${noms} back to this server? They will be able to create accounts here again.` : `Ramener ${noms} sur ce serveur ? Ils pourront de nouveau y créer des comptes.`, { bouton: en ? 'Bring back' : 'Ramener', danger: false }))) return;
+        const r = await essayer(() => api('revendeurs.deplacer.annuler', { ids }), ann);
+        if (!r) return;
+        f.fermer();
+        toast(`${r.revendeurs} ${en ? 'reseller(s) back here' : 'revendeur(s) ramené(s) ici'}`);
+        return;
+      }
+      const vers = $('#dep-vers', f).value.trim();
+      ecrireLocal('corridor-deplacement-vers', vers);
+      const enCours = liste.reduce((s, r) => s + r.stats.actifs, 0);
+      if (!(await confirmer(en
+        ? `Move ${noms}?<br><br>Their ${enCours} running account(s) stay on this server until they end. New accounts will be made on the new server. You will get a file to give to the new server (Maintenance → Receive resellers).`
+        : `Déplacer ${noms} ?<br><br>Leurs ${enCours} compte(s) en cours restent sur ce serveur jusqu'à leur fin. Les nouveaux comptes se feront sur le nouveau serveur. Vous allez recevoir un fichier à donner au nouveau serveur (Maintenance → Recevoir des revendeurs).`, { bouton: en ? 'Move' : 'Déplacer', danger: false }))) return;
+      const r = await essayer(() => api('revendeurs.deplacer', { ids, vers }), ok);
+      if (!r) return;
+      telecharger(r.nom, r.contenu);
+      f.fermer();
+      toast(`${r.revendeurs} ${en ? 'reseller(s) moved' : 'revendeur(s) déplacé(s)'} · ${r.enCours} ${en ? 'running account(s) stay here' : 'compte(s) en cours restent ici'}`);
+    });
+  }
+
+  // Sur le nouveau serveur : le fichier de déplacement (ou une sauvegarde
+  // complète), les revendeurs à cocher, puis leur création ici.
+  async function recevoirRevendeurs(contenu) {
+    const ap = await essayer(() => api('revendeurs.recevoir.apercu', { contenu }));
+    if (!ap) return;
+    const en = langue === 'en';
+    const liste = ap.revendeurs;
+    const coches = new Set(ap.deplacement ? liste.filter((x) => !x.refus).map((x) => x.nom) : []);
+    const f = fenetre({
+      titre: en ? 'Receive resellers' : 'Recevoir des revendeurs',
+      large: true,
+      corps: `<p class="petit muet">${ap.source ? `${en ? 'From' : 'De'} ${esc(ap.source)} · ` : ''}${liste.length} ${en ? 'reseller(s)' : 'revendeur(s)'}${ap.deplacement ? '' : ` · ${en ? 'full backup: only the resellers are taken' : 'sauvegarde complète : seuls les revendeurs sont repris'}`}</p>
+        <div class="encart">${en
+          ? 'Same names, same passwords, same limits and end dates. Their customer accounts do not come: they stay on the old server until they end.'
+          : 'Mêmes noms, mêmes mots de passe, mêmes limites et dates de fin. Leurs comptes clients ne viennent pas : ils restent sur l\'ancien serveur jusqu\'à leur fin.'}</div>
+        <div class="puces nova-actions"><button type="button" class="btn petit" data-rec-tout>${en ? 'Tick all' : 'Tout cocher'}</button><button type="button" class="btn petit fantome" data-rec-rien>${en ? 'Untick all' : 'Tout décocher'}</button></div>
+        <div class="table-enveloppe nova-liste"><table class="liste"><thead><tr><th class="case"></th><th>${t('Revendeur')}</th><th>${en ? 'Accounts max' : 'Comptes au plus'}</th><th>${t('Fin')}</th><th>${t('État')}</th></tr></thead><tbody id="rec-lignes"></tbody></table></div>`,
+      pied: `<button class="btn" data-fermer>${t('Annuler')}</button><button class="btn primaire" data-rec-ok disabled>${en ? 'Receive' : 'Recevoir'} <b id="rec-n">0</b></button>`,
+    });
+    const dessiner = () => {
+      $('#rec-lignes', f).innerHTML = liste.map((x) => {
+        const etat = x.refus
+          ? `<span class="badge b-neutre">${esc(x.refus)}</span>`
+          : x.bloque ? `<span class="badge b-expire">${en ? 'blocked' : 'bloqué'}</span>` : `<span class="badge b-actif">${en ? 'ready' : 'prêt'}</span>`;
+        return `<tr><td class="case"><input type="checkbox" data-rec="${esc(x.nom)}" ${coches.has(x.nom) ? 'checked' : ''} ${x.refus ? 'disabled' : ''} aria-label="${esc(x.nom)}"></td>
+          <td><b>${esc(x.nom)}</b>${x.parent ? ` <span class="petit muet">${en ? 'under' : 'sous'} ${esc(x.parent)}</span>` : ''}<div class="petit muet">${x.enCours} ${en ? 'running account(s) left on the old server' : 'compte(s) en cours restés sur l\'ancien serveur'}</div></td>
+          <td>${x.limiteComptes}</td><td class="petit">${fmtDate(x.expire, false)}</td><td>${etat}</td></tr>`;
+      }).join('');
+      $('#rec-n', f).textContent = coches.size;
+      $('[data-rec-ok]', f).disabled = coches.size === 0;
+    };
+    dessiner();
+    f.addEventListener('click', async (e) => {
+      const c = e.target.closest('[data-rec]');
+      if (c) { if (c.checked) coches.add(c.dataset.rec); else coches.delete(c.dataset.rec); dessiner(); return; }
+      if (e.target.closest('[data-rec-tout]')) { for (const x of liste) if (!x.refus) coches.add(x.nom); dessiner(); return; }
+      if (e.target.closest('[data-rec-rien]')) { coches.clear(); dessiner(); return; }
+      const ok = e.target.closest('[data-rec-ok]');
+      if (!ok || !coches.size) return;
+      const r = await essayer(() => api('revendeurs.recevoir', { contenu, noms: [...coches] }), ok);
+      if (!r) return;
+      f.fermer();
+      toast(`${r.recus.length} ${en ? 'reseller(s) received' : 'revendeur(s) reçu(s)'}${r.ignores.length ? `, ${r.ignores.length} ${en ? 'skipped' : 'ignoré(s)'}` : ''}`);
+      const notes = [...r.seuls, ...r.ignores];
+      if (notes.length) fenetre({ titre: en ? 'To know' : 'À savoir', corps: `<pre class="fiche">${esc(notes.join('\n'))}</pre>` });
+    });
+  }
 
   // Import de NOVA : la liste du fichier, des cases à cocher, puis l'import
   // des seuls comptes cochés.

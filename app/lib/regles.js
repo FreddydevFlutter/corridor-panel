@@ -115,6 +115,22 @@ function parentsDe(r, base) {
   return liste;
 }
 
+// Revendeur passé sur un autre serveur (lui ou un revendeur au-dessus de lui) :
+// { vers, le } ou null. Ses comptes d'ici continuent jusqu'à leur fin, mais il
+// crée les nouveaux sur l'autre serveur.
+function deplacement(r, base = null) {
+  if (r.deplace) return r.deplace;
+  if (base) for (const p of parentsDe(r, base)) if (p.deplace) return p.deplace;
+  return null;
+}
+
+function verifierPasDeplace(r, base) {
+  const d = deplacement(r, base);
+  if (d) {
+    erreur(`Vous êtes passé sur le nouveau serveur${d.vers ? ` (${d.vers})` : ''} : créez-y vos nouveaux comptes. Ceux d'ici continuent jusqu'à leur fin.`);
+  }
+}
+
 // Avec la base, un sous-revendeur s'arrête aussi quand un revendeur au-dessus
 // de lui est bloqué ou a expiré.
 function etatRevendeur(r, maintenant = Date.now(), base = null) {
@@ -306,6 +322,8 @@ module.exports = {
   verifierSousRevendeur,
   verifierFinCompte,
   parentsDe,
+  deplacement,
+  verifierPasDeplace,
   peutGerer,
   finDepuis,
   erreur,

@@ -33,7 +33,7 @@ const ENTETES = {
   'Cross-Origin-Opener-Policy': 'same-origin',
 };
 // Actions qui reçoivent un gros fichier (sauvegarde, import).
-const GROS = new Set(['sauvegarde.importer', 'import.nova', 'import.nova.apercu']);
+const GROS = new Set(['sauvegarde.importer', 'import.nova', 'import.nova.apercu', 'revendeurs.recevoir', 'revendeurs.recevoir.apercu']);
 
 // Fichiers de l'interface, gardés en mémoire.
 const fichiers = new Map();
