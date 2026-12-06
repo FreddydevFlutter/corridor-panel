@@ -27,12 +27,19 @@ const AIDE = ['🤖 Commandes', ...COMMANDES.slice(0, 2), ...COMMANDES.slice(2),
   '/revendeur nom motdepasse comptes jours [appareils] [Go]',
   '/limites revendeur comptes [appareils] [Go]',
   '/quota [revendeur] : ce qu\'il leur reste',
-  ...FIN_AIDE, 'Revendeur : appareils ou Go 0 = illimité, « - » = inchangé (/limites).'].join('\n');
+  ...FIN_AIDE, 'Revendeur : appareils ou Go 0 = illimité, « - » = inchangé (/limites).',
+  '', '🔗 Liaison',
+  '/delier : cette discussion n\'obéit plus au robot',
+  '/detacher oui : libérer le robot de ce serveur, pour le mettre sur un autre'].join('\n');
 
 // Un revendeur ne crée pas de revendeur et ne voit que son propre quota.
-const AIDE_REVENDEUR = ['🤖 Commandes', ...COMMANDES, '/quota : ce qu\'il vous reste', ...FIN_AIDE].join('\n');
+const AIDE_REVENDEUR = ['🤖 Commandes', ...COMMANDES, '/quota : ce qu\'il vous reste', ...FIN_AIDE,
+  '', '/delier : délier cette discussion (puis « /lier CODE » pour la relier)'].join('\n');
 
 const ETATS = { actif: 'actif', bloque: 'bloqué', expire: 'expiré' };
+
+// Adresse du serveur, pour dire de quel serveur on parle.
+const serveurDe = (base) => base.reglages.domaine || base.reglages.ip || 'ce serveur';
 
 // Ce qu'un revendeur a utilisé et ce qu'il lui reste (vueRevendeur de l'agent).
 function texteQuota(v) {
@@ -147,6 +154,7 @@ const COMMANDES_REVENDEUR = [
   ['quota', 'Ce qui vous reste : comptes, appareils, data'],
   ['aide', 'Toutes les commandes'],
   ['lier', 'Lier cette discussion : code du panel'],
+  ['delier', 'Délier cette discussion'],
 ];
 const COMMANDES_ADMIN = [
   ...COMMANDES_REVENDEUR.slice(0, 6),
@@ -154,6 +162,8 @@ const COMMANDES_ADMIN = [
   ['limites', 'Limites d\'un revendeur : nom comptes [appareils] [Go]'],
   ['quota', 'Quotas des revendeurs : [nom]'],
   ['aide', 'Toutes les commandes'],
+  ['delier', 'Délier cette discussion'],
+  ['detacher', 'Détacher le robot de ce serveur : oui'],
 ];
 const enCommandes = (l) => l.map(([command, description]) => ({ command, description }));
 
@@ -227,6 +237,8 @@ class Telegram {
         for (const u of maj) {
           this.decalage = u.update_id + 1;
           if (u.message && u.message.text) await this.message(jeton, u.message);
+          // Détaché (/detacher) : la suite du lot revient au prochain serveur.
+          if (this.jetonEnCours !== jeton) break;
         }
       } catch (e) {
         this.etat = `erreur : ${e.message}`;
@@ -285,6 +297,14 @@ class Telegram {
       }
       return this.repondre(jeton, chat, 'Ce robot n\'obéit qu\'aux comptes liés. Envoyez « /lier CODE » avec le code de votre panel (administrateur : Serveur > Telegram ; revendeur : Mon compte).');
     }
+    if (commande === '/delier') return this.delier(jeton, chat, qui, d);
+    if (commande === '/detacher') {
+      if (d.role === 'revendeur') return this.repondre(jeton, chat, '⛔ Réservé à l\'administrateur.');
+      if ((a[0] || '').toLowerCase() !== 'oui') {
+        return this.repondre(jeton, chat, `⚠️ Le robot ne répondra plus sur ce serveur (${serveurDe(base)}) et toutes ses discussions seront déliées, revendeurs compris.\n\nPour confirmer : /detacher oui`);
+      }
+      return this.detacher(jeton, chat, qui);
+    }
     let acteur = { role: 'admin', id: 0, nom: `telegram ${qui}` };
     if (d.role === 'revendeur') {
       const r = base.revendeur(d.revendeur);
@@ -302,6 +322,48 @@ class Telegram {
     } catch (e) {
       return this.repondre(jeton, chat, `❌ ${e.message}`);
     }
+  }
+
+  // /delier : cette discussion n'obéit plus au robot (comme « Supprimer »
+  // dans Serveur > Telegram). Elle peut se relier avec « /lier CODE ».
+  async delier(jeton, chat, qui, d) {
+    const base = this.agent.base;
+    this.g.discussions = (this.g.discussions || []).filter((x) => x.id !== chat);
+    base.noter('systeme', 'telegram', `Discussion Telegram ${qui} déliée depuis le robot`, d.role === 'revendeur' ? d.revendeur : null);
+    base.sauverMaintenant();
+    // Le menu de l'administrateur n'a plus lieu d'être sur cette discussion.
+    if (d.role !== 'revendeur') await appel(jeton, 'deleteMyCommands', { scope: { type: 'chat', chat_id: chat } }).catch(() => {});
+    return this.repondre(jeton, chat, `🔓 Discussion déliée de ${base.reglages.marque.nom} (${serveurDe(base)}) : le robot ne lui obéit plus.\n\nPour la relier : « /lier CODE » avec le code d'un panel (administrateur : Serveur > Telegram ; revendeur : Mon compte).${d.role === 'revendeur' ? '' : '\nPour mettre le robot sur un autre serveur : /detacher oui.'}`);
+  }
+
+  // /detacher oui : le robot quitte ce serveur (jeton oublié, discussions
+  // déliées) pour qu'un autre serveur puisse l'utiliser. Deux serveurs ne
+  // peuvent pas lire le même robot à la fois (Telegram : « Conflict »).
+  async detacher(jeton, chat, qui) {
+    const base = this.agent.base;
+    await this.repondre(jeton, chat, [
+      `✅ Robot détaché de ${base.reglages.marque.nom} (${serveurDe(base)}). Ce serveur ne lit plus ses messages.`,
+      '',
+      'Pour le rattacher à un autre serveur :',
+      '1. Panel de l\'autre serveur, Serveur > Telegram : collez le jeton de @BotFather et enregistrez.',
+      '2. Envoyez ici « /lier CODE » avec le code affiché dans ce panel.',
+      '3. Les revendeurs se relient avec le code de leur panel (Mon compte).',
+    ].join('\n'));
+    // Confirmer ce message à Telegram : sinon le prochain serveur le relirait
+    // et se détacherait aussitôt.
+    await appel(jeton, 'getUpdates', { offset: this.decalage, timeout: 0, limit: 1 }).catch(() => {});
+    // Les menus d'administrateur de ce serveur ; le suivant publiera les siens.
+    for (const x of (this.g.discussions || []).filter((y) => y.role !== 'revendeur')) {
+      await appel(jeton, 'deleteMyCommands', { scope: { type: 'chat', chat_id: x.id } }).catch(() => {});
+    }
+    this.g.jeton = '';
+    this.g.nom = '';
+    this.g.discussions = [];
+    this.g.code = '';
+    base.noter('systeme', 'telegram', `Robot Telegram détaché de ce serveur par ${qui}`);
+    base.sauverMaintenant();
+    this.appliquer();
+    return null;
   }
 
   async executer(acteur, commande, a) {
