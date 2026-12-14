@@ -183,6 +183,8 @@
     revendeurs: [],
     filtre: 'tous',
     recherche: '',
+    // Recherche de la page Revendeurs (gardée quand la page se redessine)
+    rechercheRev: '',
     filtreRevendeur: null,
     selection: new Set(),
     minuteries: [],
@@ -809,18 +811,75 @@
   }
 
   // --- Revendeurs -----------------------------------------------------------
+  // Recherche sans majuscules ni accents, sur le nom et la note du revendeur.
+  const simplifier = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+
+  function revendeursFiltres() {
+    const q = simplifier(S.rechercheRev);
+    if (!q) return S.revendeurs;
+    const commence = (x) => (simplifier(x.nom).startsWith(q) ? 0 : 1);
+    // Les noms qui commencent par la recherche viennent d'abord.
+    return S.revendeurs.filter((x) => simplifier(x.nom).includes(q) || simplifier(x.note).includes(q))
+      .sort((a, b) => commence(a) - commence(b));
+  }
+
+  function dessinerRevendeurs() {
+    const zone = $('#zone-revendeurs');
+    if (!zone) return;
+    const en = langue === 'en';
+    const liste = revendeursFiltres();
+    const n = $('#nb-revendeurs');
+    if (n) n.textContent = S.rechercheRev ? `${liste.length} / ${S.revendeurs.length}` : `${S.revendeurs.length} ${en ? 'reseller(s)' : 'revendeur(s)'}`;
+    if (!liste.length) {
+      zone.innerHTML = `<div class="carte"><div class="vide">${I.revendeurs}<div>${S.revendeurs.length
+        ? (en ? `No reseller matches “${esc(S.rechercheRev)}”.` : `Aucun revendeur ne correspond à « ${esc(S.rechercheRev)} ».`)
+        : (en ? 'No reseller yet.' : 'Aucun revendeur pour l\'instant.')}</div></div></div>`;
+      return;
+    }
+    zone.innerHTML = `<div class="grille-cartes">${liste.map(carteRevendeur).join('')}</div>`;
+    largeurs(zone);
+  }
+
   async function pageRevendeurs() {
     const c = $('#contenu');
     const r = await api('revendeurs.liste').catch((e) => { toast(e.message, 'ko'); return { revendeurs: [] }; });
     S.revendeurs = r.revendeurs;
+    const en = langue === 'en';
     const estAdmin = admin();
     const peutCreer = estAdmin || S.profil.peutCreerRevendeurs;
     const sousTitre = estAdmin
-      ? (langue === 'en' ? 'Each reseller manages their own accounts, within the limits you set.' : 'Chaque revendeur gère ses comptes, dans les limites que vous fixez.')
-      : (langue === 'en' ? 'Your sub-resellers: what you give them comes out of your own limits.' : 'Vos sous-revendeurs : ce que vous leur confiez est pris sur vos propres limites.');
+      ? (en ? 'Each reseller manages their own accounts, within the limits you set.' : 'Chaque revendeur gère ses comptes, dans les limites que vous fixez.')
+      : (en ? 'Your sub-resellers: what you give them comes out of your own limits.' : 'Vos sous-revendeurs : ce que vous leur confiez est pris sur vos propres limites.');
     c.innerHTML = `${entete(estAdmin ? t('Revendeurs') : t('Sous-revendeurs'), sousTitre,
       peutCreer ? `<button class="btn primaire" data-action="nouveau-revendeur">${I.plus}${t('Nouveau revendeur')}</button>` : '')}
-      ${S.revendeurs.length ? `<div class="grille-cartes">${S.revendeurs.map((x) => `<div class="carte revendeur" data-id="${x.id}">
+      ${S.revendeurs.length ? `<div class="barre-outils">
+        <div class="recherche">${I.loupe}<input class="entree" id="recherche-rev" placeholder="${en ? 'Search a reseller' : 'Rechercher un revendeur'}…" title="${en ? 'Name or note · Enter: edit' : 'Nom ou note · Entrée : modifier'}" value="${esc(S.rechercheRev)}" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="search"></div>
+        <span class="muet petit" id="nb-revendeurs"></span></div>` : ''}
+      <div id="zone-revendeurs"></div>`;
+    dessinerRevendeurs();
+    const champ = $('#recherche-rev');
+    if (!champ) return;
+    champ.addEventListener('input', () => { S.rechercheRev = champ.value.trim(); dessinerRevendeurs(); });
+    champ.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && champ.value) {
+        e.stopPropagation();
+        champ.value = '';
+        S.rechercheRev = '';
+        dessinerRevendeurs();
+      } else if (e.key === 'Enter') {
+        // Entrée ouvre directement « Modifier » quand la recherche désigne un seul revendeur.
+        e.preventDefault();
+        const l = revendeursFiltres();
+        const q = simplifier(S.rechercheRev);
+        const x = l.length === 1 ? l[0] : l.find((y) => simplifier(y.nom) === q);
+        if (q && x) { champ.blur(); formRevendeur(x); }
+      }
+    });
+  }
+
+  function carteRevendeur(x) {
+    const estAdmin = admin();
+    return `<div class="carte revendeur" data-id="${x.id}">
         <div class="carte-tete"><div><h3>🏪 ${esc(x.nom)} <span class="badge b-${x.etat === 'actif' ? 'actif' : 'expire'}">${esc(x.etat)}</span>${x.deplace ? ` <span class="badge b-neutre" title="${esc(x.deplace.vers || '')}">${langue === 'en' ? 'moved' : 'déplacé'}</span>` : ''}</h3>
           <div class="meta">${t('Fin')} : ${fmtDate(x.expire)} (${reste(x.expire)}) · ${x.stats.enLigne} ${t('En ligne').toLowerCase()}${estAdmin && x.parent ? ` · ${langue === 'en' ? 'under' : 'sous'} ${esc(x.parent.nom)}` : ''}${x.stats.sousRevendeurs ? ` · ${x.stats.sousRevendeurs} ${t('Sous-revendeurs').toLowerCase()}` : ''}</div></div></div>
         <div class="carte-corps">
@@ -837,8 +896,7 @@
           <button class="btn petit" data-action="rev-modifier">${I.stylo}${t('Modifier')}</button>
           <button class="btn petit" data-action="rev-bloquer">${x.bloque ? I.ouvert : I.cadenas}${x.bloque ? t('Débloquer') : t('Bloquer')}</button>
           <button class="btn petit danger" data-action="rev-supprimer">${I.poubelle}</button>
-        </div></div>`).join('')}</div>` : `<div class="carte"><div class="vide">${I.revendeurs}<div>${langue === 'en' ? 'No reseller yet.' : 'Aucun revendeur pour l\'instant.'}</div></div></div>`}`;
-    largeurs(c);
+        </div></div>`;
   }
 
   function formRevendeur(x) {
