@@ -701,10 +701,13 @@
       <div class="puces"><button class="btn petit" data-copie="${esc(fiche.suivi)}">${I.copie}</button><a class="btn petit" target="_blank" rel="noopener" href="${esc(fiche.suivi)}">${I.oeil}</a><button class="btn petit" data-nouveau-lien title="${langue === 'en' ? 'New link (the old one stops working)' : 'Nouveau lien (l\'ancien ne marche plus)'}">${I.relance}</button></div></div>
       <div class="kv"><span>🔔 ${langue === 'en' ? 'Alerts' : 'Alertes'}</span><code>${compte.alertes ? `${compte.alertes} ${langue === 'en' ? 'phone(s)' : 'téléphone(s)'}` : (langue === 'en' ? 'not turned on by the customer' : 'pas activées par le client')}</code>
       ${compte.alertes ? `<button class="btn petit" data-alerte-test>${langue === 'en' ? 'Send a test' : 'Envoyer un essai'}</button>` : '<span></span>'}</div></div>` : '';
+    // Quand la data a été utilisée : chargé une fois la fiche ouverte.
+    const historique = `<div class="fiche-section"><h4>${langue === 'en' ? 'Data used over time' : 'Consommation de la data'}</h4>
+      <div data-historique><span class="chargement"></span></div></div>`;
     const f = fenetre({
       titre: `${t('Fiche')} · ${esc(compte.nom)}`,
       large: true,
-      corps: `<div class="fiche-sections">${sections}${liens}${suivi}</div>
+      corps: `<div class="fiche-sections">${sections}${liens}${suivi}${historique}</div>
         <details><summary class="petit muet">${t('Texte complet')}</summary><pre class="fiche">${esc(fiche.texte)}</pre></details>`,
       pied: `<a class="btn" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(fiche.texte)}">${I.whatsapp}WhatsApp</a>
         <a class="btn" target="_blank" rel="noopener" href="https://t.me/share/url?url=${encodeURIComponent(' ')}&text=${encodeURIComponent(fiche.texte)}">${I.telegram}Telegram</a>
@@ -725,6 +728,18 @@
       }
     });
     $('[data-copie-tout]', f).addEventListener('click', () => copier(fiche.texte));
+    dessinerHistorique($('[data-historique]', f), compte.nom);
+  }
+
+  async function dessinerHistorique(zone, nom) {
+    try {
+      const r = await api('comptes.historique', { nom });
+      if (!zone.isConnected) return;
+      window.CorridorGraphe.dessiner(zone, r.historique, { en: langue === 'en', octets: fmtOctets });
+    } catch (e) {
+      zone.className = 'petit muet';
+      zone.textContent = e.message;
+    }
   }
 
   function formModifier(c) {
@@ -1013,6 +1028,8 @@
           <div class="champ"><label>${t('Contact')}</label><input class="entree" name="marque.contact" value="${esc(g.marque.contact)}" maxlength="120" placeholder="WhatsApp +237…, Telegram @…"></div>
         </div>
         <div class="champ"><label>${t('Message de la fiche')}</label><input class="entree" name="marque.message" value="${esc(g.marque.message)}" maxlength="200"></div>
+        <div class="champ"><label>${langue === 'en' ? 'Time zone of the data history' : 'Fuseau horaire de l\'historique de data'}</label><input class="entree mono" name="fuseau" value="${esc(g.fuseau || 'Africa/Douala')}" placeholder="Africa/Douala" autocapitalize="none" spellcheck="false">
+          <span class="aide">${langue === 'en' ? 'Where each day starts and ends in the per-day view (Africa/Douala: Cameroon time).' : 'Où commence et finit chaque jour dans la vue par jour (Africa/Douala : heure du Cameroun).'}</span></div>
         <div class="section-titre">${langue === 'en' ? 'Address given to customers' : 'Adresse donnée aux clients'}</div>
         <div class="grille-2">
           <div class="champ"><label>${t('Nom de domaine')}</label><input class="entree" name="domaine" value="${esc(g.domaine)}" placeholder="vpn.mondomaine.com" autocapitalize="none"><span class="aide">${langue === 'en' ? 'empty: the VPS IP' : 'vide : l\'IP du VPS'}</span></div>

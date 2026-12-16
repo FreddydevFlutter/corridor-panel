@@ -34,8 +34,10 @@ const nova = require('./nova');
 const push = require('./push');
 const { Robots, adresseValide: ipValide } = require('./robots');
 const { Telegram } = require('./telegram');
+const { Historique, fuseauValide } = require('./historique');
 
 const TOUR = 20000;
+const SAUVER_HISTORIQUE = 5 * 60000;
 const MESURE = 5000;
 const DUREE_SESSION = 12 * HEURE;
 const SERVICES = {
@@ -67,6 +69,7 @@ class Agent {
     this.ombre = new Map(); // nom -> { verrouille, expireJour }
     this.sessions = new Map(); // nom -> [{ pid, debut, io }]
     this.ioAvant = new Map(); // pid -> octets lus + écrits au tour d'avant
+    this.historique = new Historique(); // data par heure et par jour, pour chaque compte
     this.debut = Date.now();
     this.mesures = [];
     this.essais = new Map(); // anti force brute : clé -> [horodatages]
@@ -114,10 +117,12 @@ class Agent {
     setInterval(() => this.tour(), TOUR);
     setInterval(() => this.mesurer(), MESURE);
     setInterval(() => this.sauvegardeDuJour(), HEURE);
+    setInterval(() => this.sauverHistorique(), SAUVER_HISTORIQUE);
     this.sauvegardeDuJour();
     this.ecouter();
     const fin = () => {
       this.base.sauverMaintenant();
+      this.sauverHistorique();
       process.exit(0);
     };
     process.on('SIGTERM', fin);
@@ -271,13 +276,29 @@ class Agent {
       for (const [nom, o] of xray.consommation()) ajout.set(nom, (ajout.get(nom) || 0) + o);
     }
     let change = false;
+    const maintenant = Date.now();
     for (const [nom, o] of ajout) {
       const c = this.base.compte(nom);
       if (!c || o <= 0) continue;
       c.utilise = Math.round(c.utilise + o);
+      this.historique.ajouter(c.nom, o, maintenant, this.base.reglages.fuseau);
       change = true;
     }
     if (change) this.base.marquer();
+  }
+
+  sauverHistorique() {
+    try {
+      this.historique.sauver((nom) => !!this.base.compte(nom), Date.now(), this.base.reglages.fuseau);
+    } catch (e) {
+      journal.alerte('historique de la data non écrit :', e.message);
+    }
+  }
+
+  // Data d'un compte par heure (48 h) et par jour (30 j).
+  historiqueCompte(acteur, p) {
+    const c = this.compteGerable(acteur, p.nom);
+    return { compte: this.vue(c), historique: this.historique.vue(c.nom, Date.now(), this.base.reglages.fuseau) };
   }
 
   // Tests finis et comptes expirés depuis trop longtemps : supprimés.
@@ -804,6 +825,7 @@ class Agent {
     this.uids.delete(c.nom);
     this.ombre.delete(c.nom);
     this.sessions.delete(c.nom);
+    this.historique.oublier(c.nom); // un nouveau compte du même nom repart de rien
     this.base.retirerCompte(c.nom);
     if (qui !== 'systeme') this.base.noter(qui, 'compte_supprime', `« ${c.nom} » supprimé`, c.revendeur);
   }
@@ -1028,6 +1050,8 @@ class Agent {
       protocoles: v.protocoles,
       marque: { nom: g.marque.nom, contact: g.marque.contact, message: g.marque.message },
       alertes: { actif: !!g.alertes.actif, cle: g.alertes.actif ? push.clesVapid().publique : null, palierMo: g.alertes.palierMo },
+      // Quand la data a été utilisée : par heure (48 h) et par jour (30 j).
+      historique: this.historique.vue(c.nom, Date.now(), g.fuseau),
       maintenant: Date.now(),
     };
   }
@@ -1619,6 +1643,8 @@ class Agent {
     if (n.redemarrage.heure && !/^([01]\d|2[0-3]):[0-5]\d$/.test(n.redemarrage.heure)) throw new ErreurCorridor('Heure du redémarrage : HH:MM (exemple 04:30), ou vide.');
     for (const k of Object.keys(n.modules)) n.modules[k] = !!n.modules[k];
     n.antiTorrent = !!n.antiTorrent;
+    n.fuseau = String(n.fuseau || '').trim() || 'Africa/Douala';
+    if (!fuseauValide(n.fuseau)) throw new ErreurCorridor('Fuseau horaire inconnu (exemple : Africa/Douala).');
     for (const m of ['zivpn', 'udpCustom']) {
       if (n.modules[m] && !g.modules[m] && !udp.installe(m)) {
         avertissements.push(`${m === 'zivpn' ? 'ZiVPN' : 'UDP Custom'} n'est pas encore installé : bouton « Installer » dans Modules.`);
@@ -1994,6 +2020,7 @@ const ACTIONS = {
   'comptes.supprimer': { role: 'tous', f(a, p) { return this.supprimerComptes(a, p); } },
   'comptes.supprimerExpires': { role: 'tous', f(a) { return this.supprimerExpires(a); } },
   'comptes.fiche': { role: 'tous', f(a, p) { return this.ficheCompte(a, p); } },
+  'comptes.historique': { role: 'tous', f(a, p) { return this.historiqueCompte(a, p); } },
   'comptes.nouveauLien': { role: 'tous', f(a, p) { return this.remplacerLien(a, p); } },
   'comptes.alerteTest': { role: 'tous', f(a, p) { return this.alerteTest(a, p); } },
   'telegram.delier': {

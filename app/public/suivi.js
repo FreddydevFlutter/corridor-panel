@@ -93,13 +93,40 @@
       ? T('Votre compte a expiré : contactez votre vendeur pour le prolonger.', 'Your account has expired: contact your seller to renew it.')
       : T('Votre compte est suspendu : contactez votre vendeur.', 'Your account is suspended: contact your seller.')}</div>` : ''}
       </section>
+      ${d.historique ? '<div id="place-historique"></div>' : ''}
       ${d.marque.message ? `<p class="suivi-message">${esc(d.marque.message)}</p>` : ''}
       ${contact}
       <p class="suivi-maj muet petit">${T('Mis à jour', 'Updated')} ${date(d.maintenant)} · <a href="#" id="rafraichir">${T('Actualiser', 'Refresh')}</a></p>`;
     for (const b of zone.querySelectorAll('[data-w]')) b.style.width = `${b.dataset.w}%`;
+    placerHistorique(d.historique);
     document.title = `${d.nom} · ${d.marque.nom}`;
     const a = document.getElementById('rafraichir');
     if (a) a.addEventListener('click', (e) => { e.preventDefault(); charger(); });
+  }
+
+  // Consommation par heure et par jour. La carte est gardée d'un
+  // rafraîchissement à l'autre : la vue choisie et le détail ouvert restent.
+  let carteHistorique = null;
+  let grapheHistorique = null;
+  function placerHistorique(h) {
+    const place = document.getElementById('place-historique');
+    if (!place || !h || !window.CorridorGraphe) return;
+    if (!carteHistorique) {
+      carteHistorique = document.createElement('section');
+      carteHistorique.className = 'carte suivi-carte';
+      const titre = document.createElement('div');
+      titre.className = 'suivi-ligne';
+      const b = document.createElement('b');
+      b.textContent = T('Ma consommation', 'My data use');
+      titre.appendChild(b);
+      const contenu = document.createElement('div');
+      carteHistorique.append(titre, contenu);
+      place.replaceWith(carteHistorique);
+      grapheHistorique = window.CorridorGraphe.dessiner(contenu, h, { en, octets });
+      return;
+    }
+    place.replaceWith(carteHistorique);
+    grapheHistorique.maj(h);
   }
 
   async function charger() {
