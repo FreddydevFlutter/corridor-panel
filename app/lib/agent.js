@@ -37,6 +37,10 @@ const { Telegram } = require('./telegram');
 const { Historique, fuseauValide } = require('./historique');
 
 const TOUR = 20000;
+// V2Ray : un compte est en ligne si son trafic a bougé depuis 2 minutes.
+// Xray ne peut pas compter les connexions une à une : elles lui arrivent
+// toutes du proxy local (127.0.0.1), qu'il ignore dans ses statistiques.
+const V2RAY_EN_LIGNE = 2 * 60 * 1000;
 const SAUVER_HISTORIQUE = 5 * 60000;
 const MESURE = 5000;
 const DUREE_SESSION = 12 * HEURE;
@@ -69,6 +73,7 @@ class Agent {
     this.ombre = new Map(); // nom -> { verrouille, expireJour }
     this.sessions = new Map(); // nom -> [{ pid, debut, io }]
     this.ioAvant = new Map(); // pid -> octets lus + écrits au tour d'avant
+    this.v2rayVu = new Map(); // nom -> dernier trafic V2Ray (ms)
     this.historique = new Historique(); // data par heure et par jour, pour chaque compte
     this.debut = Date.now();
     this.mesures = [];
@@ -273,7 +278,14 @@ class Agent {
     }
     for (const pid of this.ioAvant.keys()) if (!vus.has(pid)) this.ioAvant.delete(pid);
     if (this.base.reglages.modules.v2ray) {
-      for (const [nom, o] of xray.consommation()) ajout.set(nom, (ajout.get(nom) || 0) + o);
+      const t = Date.now();
+      for (const [nom, o] of xray.consommation()) {
+        ajout.set(nom, (ajout.get(nom) || 0) + o);
+        if (o > 0) this.v2rayVu.set(nom, t);
+      }
+      for (const [nom, t0] of this.v2rayVu) if (t - t0 > V2RAY_EN_LIGNE) this.v2rayVu.delete(nom);
+    } else {
+      this.v2rayVu.clear();
     }
     let change = false;
     const maintenant = Date.now();
@@ -285,6 +297,22 @@ class Agent {
       change = true;
     }
     if (change) this.base.marquer();
+  }
+
+  // Appareils en ligne d'un compte : ses connexions SSH, plus 1 si son V2Ray
+  // a eu du trafic depuis 2 minutes.
+  enLigneDe(nom) {
+    const t = this.v2rayVu.get(nom);
+    return (this.sessions.get(nom) || []).length + (t && Date.now() - t <= V2RAY_EN_LIGNE ? 1 : 0);
+  }
+
+  enLigneParNom() {
+    const m = new Map();
+    for (const nom of new Set([...this.sessions.keys(), ...this.v2rayVu.keys()])) {
+      const n = this.enLigneDe(nom);
+      if (n) m.set(nom, n);
+    }
+    return m;
   }
 
   sauverHistorique() {
@@ -331,10 +359,12 @@ class Agent {
         }
       }
       const liste = this.sessions.get(c.nom) || [];
+      if (verrou) this.v2rayVu.delete(c.nom); // retiré de Xray à la synchro
       if (verrou && liste.length) {
         for (const s of liste) systeme.tuer(s.pid);
         this.sessions.delete(c.nom);
-      } else if (liste.length > c.appareils) {
+      } else if (c.appareils > 0 && liste.length > c.appareils) {
+        // (appareils 0 : illimité)
         // Les plus anciennes partent : une connexion morte (téléphone qui a
         // changé de réseau) ne coupe pas la reconnexion.
         const tri = [...liste].sort((a, b) => a.debut - b.debut);
@@ -420,7 +450,7 @@ class Agent {
       cree: c.cree,
       expire: c.expire,
       appareils: c.appareils,
-      enLigne: (this.sessions.get(c.nom) || []).length,
+      enLigne: this.enLigneDe(c.nom),
       quotaOctets: c.quotaOctets || null,
       utilise: c.utilise,
       protocoles: c.protocoles,
@@ -438,7 +468,7 @@ class Agent {
   }
 
   vueRevendeur(r) {
-    const enLigne = new Map([...this.sessions].map(([n, l]) => [n, l.length]));
+    const enLigne = this.enLigneParNom();
     const parent = r.parent ? this.base.revendeur(r.parent) : null;
     return {
       id: r.id,
@@ -598,7 +628,7 @@ class Agent {
       else if (e === 'expire') s.expires += 1;
       else s.bloques += 1;
       if (c.test) s.tests += 1;
-      const n = (this.sessions.get(c.nom) || []).length;
+      const n = this.enLigneDe(c.nom);
       if (n) s.enLigne += 1;
       s.connexions += n;
       if (e === 'actif' && c.expire && c.expire - maintenant < 3 * JOUR) s.bientot += 1;
@@ -724,7 +754,7 @@ class Agent {
       const x = ajouter({ hote: a, propre: true });
       x.comptes += 1;
       if (R.etatCompte(c, this.base, maintenant) === 'actif') x.actifs += 1;
-      if ((this.sessions.get(c.nom) || []).length) x.enLigne += 1;
+      if (this.enLigneDe(c.nom)) x.enLigne += 1;
     }
     if (!r) {
       for (const rv of this.base.d.revendeurs) {
@@ -844,7 +874,7 @@ class Agent {
     const parDefaut = permis.filter((x) => x === 'ssh' || x === 'v2ray');
     const champs = {
       motDePasse: p.motDePasse ? R.motDePasse(p.motDePasse) : motDePasseAleatoire(8),
-      appareils: R.entier(p.appareils ?? 1, 1, 10000, 'Appareils'),
+      appareils: R.appareils(p.appareils ?? 1),
       quotaOctets: R.quota(p.quotaGo),
       protocoles: R.protocoles(p.protocoles, parDefaut.length ? parDefaut : permis),
       note: R.texteCourt(p.note),
@@ -909,7 +939,7 @@ class Agent {
     this.ombre.set(c.nom, { verrouille: false, expireJour: systeme.jourSecurite(c.expire) });
     this.base.ajouterCompte(c);
     this.base.noter(this.qui(acteur), test ? 'test_cree' : 'compte_cree',
-      `« ${c.nom} » créé : ${test ? `${champs.heures} h` : `${champs.jours} j`}, ${c.appareils} appareil(s), data ${c.quotaOctets ? formatOctets(c.quotaOctets) : 'illimitée'}${c.host ? `, host ${c.host}` : ''}`, revendeur);
+      `« ${c.nom} » créé : ${test ? `${champs.heures} h` : `${champs.jours} j`}, ${c.appareils ? `${c.appareils} appareil(s)` : 'appareils illimités'}, data ${c.quotaOctets ? formatOctets(c.quotaOctets) : 'illimitée'}${c.host ? `, host ${c.host}` : ''}`, revendeur);
     this.planifierSynchro();
     return { compte: this.vue(c), fiche: fiche.construire(c, g) };
   }
@@ -943,7 +973,7 @@ class Agent {
     const c = this.compteGerable(acteur, p.nom);
     const r = this.revendeurDe(acteur);
     const nouveau = {
-      appareils: p.appareils !== undefined ? R.entier(p.appareils, 1, 10000, 'Appareils') : c.appareils,
+      appareils: p.appareils !== undefined ? R.appareils(p.appareils) : c.appareils,
       quotaOctets: p.quotaGo !== undefined ? R.quota(p.quotaGo) : c.quotaOctets,
       protocoles: p.protocoles !== undefined ? R.protocoles(p.protocoles) : c.protocoles,
     };
@@ -978,7 +1008,7 @@ class Agent {
       c.motDePasse = mdp;
       changes.push('mot de passe');
     }
-    if (nouveau.appareils !== c.appareils) changes.push(`${nouveau.appareils} appareil(s)`);
+    if (nouveau.appareils !== c.appareils) changes.push(nouveau.appareils ? `${nouveau.appareils} appareil(s)` : 'appareils illimités');
     if (nouveau.quotaOctets !== c.quotaOctets) changes.push(`data ${nouveau.quotaOctets ? formatOctets(nouveau.quotaOctets) : 'illimitée'}`);
     if (nouveau.protocoles.join() !== c.protocoles.join()) changes.push(`protocoles ${nouveau.protocoles.join(', ')}`);
     Object.assign(c, nouveau);
@@ -1040,6 +1070,7 @@ class Agent {
     this.uids.delete(c.nom);
     this.ombre.delete(c.nom);
     this.sessions.delete(c.nom);
+    this.v2rayVu.delete(c.nom);
     this.historique.oublier(c.nom); // un nouveau compte du même nom repart de rien
     this.base.retirerCompte(c.nom);
     if (qui !== 'systeme') this.base.noter(qui, 'compte_supprime', `« ${c.nom} » supprimé`, c.revendeur);
@@ -1662,7 +1693,7 @@ class Agent {
           revendeur: rv.id,
           cree: Number(x.cree) || Date.now(),
           expire: Number.isFinite(expire) && expire > 0 ? expire : null,
-          appareils: R.entier(x.appareils ?? 1, 1, 10000, 'Appareils'),
+          appareils: R.appareils(x.appareils ?? 1),
           quotaOctets: Number.isFinite(quota) && quota > 0 ? quota : null,
           utilise: Math.max(0, Number(x.utilise) || 0),
           protocoles,

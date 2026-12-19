@@ -55,6 +55,11 @@ function entier(v, min, max, libelle) {
   return n;
 }
 
+// Appareils d'un compte : 1 à 10 000, ou 0 pour illimité.
+function appareils(v) {
+  return entier(v, 0, 10000, 'Appareils (0 : illimité)');
+}
+
 // Quota en Go (vide, 0 ou null : illimité) -> octets ou null.
 function quota(v) {
   if (v === '' || v === null || v === undefined || Number(v) === 0) return null;
@@ -265,6 +270,7 @@ function verifierRevendeur(r, base, nouveau, ancien = null) {
     if (!r.protocoles.includes(p)) erreur(`Protocole non autorisé pour vous : ${NOMS_PROTOCOLES[p] || p}.`);
   }
   if (r.limiteAppareils) {
+    if (!nouveau.appareils) erreur('Vos appareils sont limités : donnez un nombre d\'appareils au compte (pas illimité).');
     const total = s.appareilsEngages - (ancien ? ancien.appareils : 0) + nouveau.appareils;
     if (total > r.limiteAppareils) {
       const reste = Math.max(0, r.limiteAppareils - s.appareilsEngages + (ancien ? ancien.appareils : 0));
@@ -353,6 +359,8 @@ function verifierSousRevendeur(parent, base, nouveau, ancien = null) {
   if (ancien) {
     const a = statsRevendeur(ancien, base);
     if (nouveau.limiteComptes < a.comptesEngages) erreur(`Comptes : ${a.comptesEngages} déjà utilisés par ce revendeur, la limite ne peut pas descendre plus bas.`);
+    const illimites = nouveau.limiteAppareils ? base.comptesDe(ancien.id).filter((c) => !c.appareils).length : 0;
+    if (illimites) erreur(`Appareils : ${illimites} compte(s) de ce revendeur ont des appareils illimités ; donnez-leur une limite avant de limiter le revendeur.`);
     if (nouveau.limiteAppareils && nouveau.limiteAppareils < a.appareilsEngages) erreur(`Appareils : ${a.appareilsEngages} déjà répartis par ce revendeur, la limite ne peut pas descendre plus bas.`);
     if (nouveau.quotaOctets && nouveau.quotaOctets < a.quotaEngage) erreur(`Data : ${formatOctets(a.quotaEngage)} déjà répartis par ce revendeur, la limite ne peut pas descendre plus bas.`);
   }
@@ -375,6 +383,7 @@ module.exports = {
   nomCompte,
   motDePasse,
   entier,
+  appareils,
   quota,
   protocoles,
   texteCourt,

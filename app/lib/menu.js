@@ -94,7 +94,7 @@ async function listeComptes(filtre) {
   console.log(`${C.violet}${pad('COMPTE', 18)}${pad('FIN', 18)}${pad('RESTE', 12)}${pad('APP.', 7)}${pad('DATA', 22)}ÉTAT${C.r}`);
   for (const c of l) {
     const data = c.quotaOctets ? `${formatOctets(c.utilise)}/${formatOctets(c.quotaOctets)}` : formatOctets(c.utilise);
-    console.log(`${pad(c.nom, 18)}${pad(dateFr(c.expire), 18)}${pad(resteLisible(c.expire), 12)}${pad(`${c.enLigne}/${c.appareils}`, 7)}${pad(data, 22)}${ETATS[c.etat] || ''}${c.libelleEtat}${c.test ? ' (test)' : ''}${C.r}`);
+    console.log(`${pad(c.nom, 18)}${pad(dateFr(c.expire), 18)}${pad(resteLisible(c.expire), 12)}${pad(`${c.enLigne}/${c.appareils || '∞'}`, 7)}${pad(data, 22)}${ETATS[c.etat] || ''}${c.libelleEtat}${c.test ? ' (test)' : ''}${C.r}`);
   }
   console.log(`${C.g}${l.length} compte(s).${C.r}`);
   return l;

@@ -73,7 +73,7 @@ function construire(c, reglages, maintenant = Date.now()) {
       ['Hôte', hote],
       ...(reglages.domaine && reglages.ip ? [['IP', reglages.ip]] : []),
       ['Fin', `${dateFr(c.expire)} (${resteLisible(c.expire, maintenant)})`],
-      ['Appareils', String(c.appareils)],
+      ['Appareils', c.appareils ? String(c.appareils) : 'illimité'],
       ['Data', c.quotaOctets ? `${formatOctets(c.quotaOctets)} (utilisée : ${formatOctets(c.utilise)})` : 'illimitée'],
     ],
   });

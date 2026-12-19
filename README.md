@@ -22,9 +22,15 @@ npm : Node.js et Xray officiels, versions fixées et empreintes vérifiées.
 | ZiVPN (facultatif) | UDP 6000-19999 | ZiVPN |
 
 Un compte = un nom, un mot de passe, une date de fin (à la minute), un nombre
-d'appareils, une quantité de data (ou illimitée) et ses protocoles. Sa
-**fiche** se copie ou part directement dans WhatsApp ou Telegram, avec les
-liens V2Ray.
+d'appareils (0 : illimité), une quantité de data (ou illimitée) et ses
+protocoles. Sa **fiche** se copie ou part directement dans WhatsApp ou
+Telegram, avec les liens V2Ray.
+
+Appareils en ligne d'un compte : ses connexions SSH, plus 1 si son V2Ray a eu
+du trafic depuis 2 minutes (Xray reçoit toutes les connexions du proxy local
+et ne peut pas les compter une à une). La limite d'appareils coupe les
+connexions SSH en trop. Un revendeur dont les appareils sont limités ne peut
+pas créer de compte aux appareils illimités.
 
 ## Fonctions
 
@@ -68,7 +74,8 @@ liens V2Ray.
   sous-revendeurs. Un host n'est repris lors d'un déplacement de revendeurs
   que s'il existe aussi sur le nouveau serveur. Un host de type **relais
   WebSocket** (un relais sur Cloud Run, par exemple) ne fait passer que le
-  V2Ray : ses fiches ne donnent que les liens TLS sur 443, sans payload SSH.
+  V2Ray : ses fiches ne donnent que les liens TLS sur 443, sans payload SSH,
+  avec l'early data (`?ed=2048`, un aller-retour de moins par connexion).
   Le relais vise le VPS en `ws://` clair sur le port 80 (IP:80) ; le proxy
   envoie les chemins `/vless`, `/vmess` et `/trojan` (avec ou sans `?ed=`) à
   Xray, quel que soit le Host.

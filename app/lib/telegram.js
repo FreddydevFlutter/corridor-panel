@@ -29,7 +29,7 @@ const AIDE = ['🤖 Commandes', ...COMMANDES.slice(0, 2), ...COMMANDES.slice(2),
   '/revendeur nom motdepasse comptes jours [appareils] [Go]',
   '/limites revendeur comptes [appareils] [Go]',
   '/quota [revendeur] : ce qu\'il leur reste',
-  ...FIN_AIDE, 'Revendeur : appareils ou Go 0 = illimité, « - » = inchangé (/limites).',
+  ...FIN_AIDE, 'Appareils ou Go 0 = illimité (comptes et revendeurs) ; « - » = inchangé (/limites).',
   '', '🔗 Liaison',
   '/delier : cette discussion n\'obéit plus au robot',
   '/detacher oui : libérer le robot de ce serveur, pour le mettre sur un autre'].join('\n');
@@ -382,7 +382,7 @@ class Telegram {
       case '/help':
         return revendeur ? AIDE_REVENDEUR : AIDE;
       case '/client': {
-        if (a.length < 3) return 'Usage : /client nom motdepasse jours [appareils] [Go] [host]';
+        if (a.length < 3) return 'Usage : /client nom motdepasse jours [appareils] [Go] [host]\n(appareils ou Go 0 : illimité)';
         const r = ag.creerCompte(acteur, {
           nom: a[0], motDePasse: mdp(a[1]), jours: Number(a[2]), appareils: Number(a[3] || 1), quotaGo: Number(a[4] || 0),
           protocoles,

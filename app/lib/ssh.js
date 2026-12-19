@@ -164,7 +164,7 @@ function ecrireBannieres(reglages, vues) {
       `<b>👤 ${echapper(v.nom)}</b> · <font color="${couleur}">${echapper(v.libelleEtat)}</font><br>`,
       `📅 Fin : ${dateFr(v.expire)} (${resteLisible(v.expire)})<br>`,
       `📦 Data : ${data}<br>`,
-      `📱 Appareils : ${v.enLigne}/${v.appareils}<br>`,
+      `📱 Appareils : ${v.enLigne}/${v.appareils || '∞'}<br>`,
       reglages.marque.contact ? `📞 ${echapper(reglages.marque.contact)}<br>` : '',
     ].join('');
     ecrireSiChange(path.join(CHEMINS.bannieres, v.nom), `${texte}\n`, 0o644);

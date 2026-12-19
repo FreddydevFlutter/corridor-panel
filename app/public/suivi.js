@@ -81,7 +81,7 @@
       <section class="suivi-grille">
         <div class="carte suivi-case"><span class="muet petit">${T('Il reste', 'Time left')}</span><b class="suivi-grand">${esc(r.grand)}</b><span class="petit">${esc(r.petit)}</span>
           ${total ? `<div class="barre ${partTemps <= 15 ? 'chaud' : ''}"><i data-w="${Math.max(0, partTemps)}"></i></div>` : ''}</div>
-        <div class="carte suivi-case"><span class="muet petit">${T('Appareils connectés', 'Devices online')}</span><b class="suivi-grand">${d.enLigne} / ${d.appareils}</b>
+        <div class="carte suivi-case"><span class="muet petit">${T('Appareils connectés', 'Devices online')}</span><b class="suivi-grand">${d.enLigne} / ${d.appareils || '∞'}</b>
           <span class="petit">${d.enLigne ? T('en ligne maintenant', 'online now') : T('aucun pour l\'instant', 'none right now')}</span></div>
       </section>
       <section class="carte suivi-details">

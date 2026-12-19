@@ -156,7 +156,8 @@ class Base {
     for (const c of v.comptes) {
       c.protocoles = Array.isArray(c.protocoles) ? c.protocoles : ['ssh', 'v2ray'];
       c.utilise = Number(c.utilise) || 0;
-      c.appareils = Number(c.appareils) || 1;
+      // Appareils : 0 = illimité ; absent ou illisible : 1.
+      c.appareils = Number.isInteger(Number(c.appareils)) && c.appareils !== null && c.appareils !== '' && Number(c.appareils) >= 0 ? Number(c.appareils) : 1;
       if (!c.uuid) c.uuid = crypto.randomUUID();
       if (!c.lien) c.lien = nouveauLien();
       // Host du compte (vide : le host par défaut du serveur).

@@ -232,13 +232,17 @@ function liens(c, hote, reglages, options = {}) {
   const relais = cdn && !!options.relais;
   const etiquette = cdn ? (relais ? 'RELAIS ' : 'CDN ') : '';
   const nom = (suffixe) => encodeURIComponent(`${reglages.marque.nom} ${c.nom} ${etiquette}${suffixe}`);
+  // Par un relais, le début de la connexion part avec la demande WebSocket
+  // (early data, ?ed=2048) : un aller-retour de moins à chaque connexion.
+  // Le proxy et Xray ignorent ce paramètre pour reconnaître le chemin.
+  const chemin = (tag) => (relais ? `${reglages.v2ray[tag]}?ed=2048` : reglages.v2ray[tag]);
   const r = [];
   const variantes = [];
   if (portTls) variantes.push({ port: portTls, tls: true });
   if (portHttp) variantes.push({ port: portHttp, tls: false });
   for (const v of variantes) {
     if (cdn && !v.tls) continue;
-    const q = new URLSearchParams({ encryption: 'none', security: v.tls ? 'tls' : 'none', type: 'ws', host: hote, path: reglages.v2ray.vless });
+    const q = new URLSearchParams({ encryption: 'none', security: v.tls ? 'tls' : 'none', type: 'ws', host: hote, path: chemin('vless') });
     if (v.tls) q.set('sni', sni);
     r.push({ type: 'VLESS', tls: v.tls, port: v.port, cdn, url: `vless://${c.uuid}@${adresse}:${v.port}?${q}#${nom(`VLESS ${v.port}`)}` });
   }
@@ -246,12 +250,12 @@ function liens(c, hote, reglages, options = {}) {
     if (relais && !v.tls) continue;
     const vmess = {
       v: '2', ps: `${reglages.marque.nom} ${c.nom} ${etiquette}VMESS ${v.port}`, add: adresse, port: String(v.port), id: c.uuid, aid: '0',
-      scy: 'auto', net: 'ws', type: 'none', host: hote, path: reglages.v2ray.vmess, tls: v.tls ? 'tls' : '', sni: v.tls ? sni : '',
+      scy: 'auto', net: 'ws', type: 'none', host: hote, path: chemin('vmess'), tls: v.tls ? 'tls' : '', sni: v.tls ? sni : '',
     };
     r.push({ type: 'VMESS', tls: v.tls, port: v.port, cdn, url: `vmess://${Buffer.from(JSON.stringify(vmess)).toString('base64')}` });
   }
   if (portTls) {
-    const q = new URLSearchParams({ security: 'tls', type: 'ws', host: hote, path: reglages.v2ray.trojan, sni });
+    const q = new URLSearchParams({ security: 'tls', type: 'ws', host: hote, path: chemin('trojan'), sni });
     r.push({ type: 'TROJAN', tls: true, port: portTls, cdn, url: `trojan://${c.uuid}@${adresse}:${portTls}?${q}#${nom(`TROJAN ${portTls}`)}` });
   }
   return r;
