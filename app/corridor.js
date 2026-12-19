@@ -19,6 +19,8 @@ const AIDE = `CORRIDOR ${VERSION} : SSH, V2Ray et UDP, avec panel web (administr
   corridor bloquer|debloquer <nom>
   corridor supprimer <nom> [nom…]
   corridor fiche <nom>
+  corridor host <nom> <adresse|defaut>       host du compte (payload CDN et liens V2Ray)
+  corridor hosts                             les hosts et leurs comptes
   corridor lien <nom> [nouveau]              lien de suivi du client (sa data, sa date de fin)
   corridor liste | connectes
   corridor panel-adresse                     adresse du panel web
@@ -60,6 +62,20 @@ async function cli(args) {
     case 'supprimer': {
       const r = await agent('comptes.supprimer', { noms: a });
       return console.log(`Supprimé(s) : ${r.supprimes.join(', ')}`);
+    }
+    case 'host': {
+      if (a.length < 2) throw new Error('corridor host <nom> <adresse|defaut>');
+      await agent('comptes.modifier', { nom: a[0], host: a[1] });
+      return afficherFiche((await agent('comptes.fiche', { nom: a[0] })).fiche);
+    }
+    case 'hosts': {
+      const d = await agent('hosts.liste');
+      if (!d.hosts.length) return console.log('Aucun host : corridor regler cdn <adresse>, ou le panel (Serveur → Hosts).');
+      for (const h of d.hosts) {
+        console.log(`${h.hote}${h.nom ? ` (${h.nom})` : ''}${h.defaut ? ' [par défaut]' : ''}${h.propre ? ' [propre host]' : ''} : ${h.comptes} compte(s), ${h.enLigne} en ligne${h.revendeurs ? `, ${h.revendeurs} revendeur(s)` : ''}`);
+      }
+      if (d.sansHost) console.log(`${d.sansHost} compte(s) sans CDN.`);
+      return null;
     }
     case 'fiche':
       return afficherFiche((await agent('comptes.fiche', { nom: a[0] })).fiche);

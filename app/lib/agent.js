@@ -424,6 +424,10 @@ class Agent {
       quotaOctets: c.quotaOctets || null,
       utilise: c.utilise,
       protocoles: c.protocoles,
+      // host : celui choisi (vide : le host par défaut) ; hostEffectif : celui
+      // de sa fiche (vide : aucun CDN).
+      host: c.host || '',
+      hostEffectif: fiche.adresseHostDu(c, this.base.reglages),
       alertes: (c.alertes || []).length,
       etat,
       libelleEtat: R.LIBELLES_ETAT[etat],
@@ -450,6 +454,8 @@ class Agent {
       protocoles: r.protocoles,
       dureeMaxJours: r.dureeMaxJours || null,
       tests: !!r.tests,
+      host: r.host || '',
+      hostLibre: !!r.hostLibre,
       note: r.note || '',
       cree: r.cree,
       deplace: R.deplacement(r, this.base),
@@ -553,6 +559,12 @@ class Agent {
       peutCreerRevendeurs: r ? !!r.creerRevendeurs : true,
       sousRevendeurs: r ? this.base.sousRevendeursDe(r.id).length : this.base.d.revendeurs.length,
       testsHeuresMax: g.tests.heuresMax,
+      // Hosts que l'on peut donner à un compte (le premier : celui par défaut),
+      // si l'on peut en choisir un (hostLibre), et celui du revendeur.
+      hosts: fiche.hostsServeur(g).map((h) => ({ hote: h.hote, nom: h.nom || '', defaut: !!h.defaut, type: h.type === 'relais' ? 'relais' : 'cdn' })),
+      hostDefaut: g.cdn.hote || '',
+      hostLibre: r ? !!r.hostLibre : true,
+      hostRevendeur: r ? r.host || '' : '',
       // Robot Telegram : un revendeur s'y lie avec son propre code.
       telegram: r && g.telegram.jeton ? {
         robot: g.telegram.nom ? `@${g.telegram.nom}` : null,
@@ -628,6 +640,202 @@ class Agent {
     return { comptes: comptes.map((c) => this.vue(c, maintenant)).sort((a, b) => b.cree - a.cree) };
   }
 
+  // --- Hosts ----------------------------------------------------------------
+
+  // Adresse d'un host, validée : vide (ou « defaut ») et l'adresse du host par
+  // défaut donnent un host vide, qui suit le host par défaut s'il change.
+  hoteNormal(v, libelle = 'Host') {
+    const s = String(v ?? '').trim();
+    if (['', '-', 'defaut', 'défaut', 'default'].includes(s.toLowerCase())) return '';
+    const h = R.adresseHost(s, libelle);
+    return h === (this.base.reglages.cdn.hote || '') ? '' : h;
+  }
+
+  // Host d'un compte : celui demandé (un host du serveur ou son propre host),
+  // sinon celui qu'il a déjà, sinon celui de son revendeur. Un revendeur dont
+  // le host est imposé (hostLibre faux) ne peut pas en donner un autre.
+  hostPour(acteur, voulu, { actuel = null, revendeur = null } = {}) {
+    const r = this.revendeurDe(acteur);
+    let h;
+    if (voulu === undefined || voulu === null) {
+      if (actuel !== null) return actuel;
+      const rv = r || revendeur;
+      h = rv ? this.hoteNormalSur(rv.host) : '';
+    } else h = this.hoteNormal(voulu);
+    if (r && !r.hostLibre && h !== this.hoteNormalSur(r.host)) {
+      throw new ErreurCorridor(`Vos comptes restent sur ${r.host || 'le host par défaut'} : demandez à ${r.parent ? 'votre revendeur' : 'l\'administrateur'} pour en changer.`, 403);
+    }
+    return h;
+  }
+
+  // Un host déjà enregistré (sans le valider de nouveau).
+  hoteNormalSur(h) {
+    return h && h !== this.base.reglages.cdn.hote ? h : '';
+  }
+
+  // Host venu d'un autre serveur (déplacement de revendeurs) : un host mène à
+  // un seul serveur, il n'est gardé que s'il est aussi dans la liste d'ici.
+  hostConnu(h) {
+    const a = typeof h === 'string' ? h : '';
+    return a && fiche.hostsServeur(this.base.reglages).some((x) => x.hote === a && !x.defaut) ? a : '';
+  }
+
+  // Un compte ou un revendeur sur le host par défaut garde un host vide : il
+  // suit le host par défaut quand son adresse change.
+  normaliserHosts() {
+    const d = this.base.reglages.cdn.hote;
+    if (!d) return;
+    for (const c of this.base.d.comptes) if (c.host === d) c.host = '';
+    for (const r of this.base.d.revendeurs) if (r.host === d) r.host = '';
+  }
+
+  // Les hosts et leurs comptes : tous pour l'administrateur, les siens pour
+  // un revendeur.
+  listeHosts(acteur) {
+    const g = this.base.reglages;
+    const r = this.revendeurDe(acteur);
+    const comptes = r ? this.base.comptesDe(r.id) : this.base.d.comptes;
+    const maintenant = Date.now();
+    const parHote = new Map();
+    const ajouter = (h) => {
+      if (!parHote.has(h.hote)) {
+        const x = {
+          hote: h.hote, nom: h.nom || '', defaut: !!h.defaut, propre: !!h.propre, type: h.type === 'relais' ? 'relais' : 'cdn', comptes: 0, actifs: 0, enLigne: 0,
+        };
+        if (!r) Object.assign(x, { connexion: h.connexion || '', sni: h.sni || '', payload: h.payload || '', revendeurs: 0 });
+        parHote.set(h.hote, x);
+      }
+      return parHote.get(h.hote);
+    };
+    const serveur = fiche.hostsServeur(g);
+    if (!r || r.hostLibre) serveur.forEach(ajouter);
+    else {
+      const sien = r.host || g.cdn.hote;
+      const connu = serveur.find((h) => h.hote === sien);
+      if (sien) ajouter(connu || { hote: sien, propre: true });
+    }
+    let sansHost = 0;
+    for (const c of comptes) {
+      const a = fiche.adresseHostDu(c, g);
+      if (!a) {
+        sansHost += 1;
+        continue;
+      }
+      const x = ajouter({ hote: a, propre: true });
+      x.comptes += 1;
+      if (R.etatCompte(c, this.base, maintenant) === 'actif') x.actifs += 1;
+      if ((this.sessions.get(c.nom) || []).length) x.enLigne += 1;
+    }
+    if (!r) {
+      for (const rv of this.base.d.revendeurs) {
+        const a = rv.host || g.cdn.hote;
+        if (a) ajouter({ hote: a, propre: true }).revendeurs += 1;
+      }
+    }
+    return {
+      hosts: [...parHote.values()],
+      sansHost,
+      defaut: g.cdn.hote || '',
+      libre: !r || !!r.hostLibre,
+      hostRevendeur: r ? r.host || '' : '',
+    };
+  }
+
+  // Ajouter ou modifier un host (administrateur). Le host par défaut est le
+  // CDN (p.defaut). Changer l'adresse d'un host de la liste y emmène ses
+  // comptes et ses revendeurs : utile quand une adresse ne passe plus.
+  enregistrerHost(acteur, p) {
+    const g = this.base.reglages;
+    let deplaces = 0;
+    let detail;
+    if (p.defaut) {
+      const n = R.host(p, { defaut: true });
+      if (n.hote && g.hosts.some((h) => h.hote === n.hote)) {
+        throw new ErreurCorridor(`${n.hote} est déjà dans la liste des hosts : retirez-le de la liste (ses comptes passent alors sur le host par défaut), puis donnez-le ici.`);
+      }
+      g.cdn = { ...g.cdn, ...n, payload: n.payload || reglagesParDefaut().cdn.payload };
+      this.normaliserHosts();
+      detail = `Host par défaut : ${n.hote || 'aucun'}`;
+    } else {
+      const n = R.host(p);
+      if (n.hote === g.cdn.hote) throw new ErreurCorridor(`${n.hote} est déjà le host par défaut.`);
+      const ancien = p.ancien ? R.adresseHost(p.ancien) : '';
+      const i = ancien ? g.hosts.findIndex((h) => h.hote === ancien) : -1;
+      if (ancien && i < 0) throw new ErreurCorridor('Host introuvable : rechargez la page.', 404);
+      if (g.hosts.some((h, j) => h.hote === n.hote && j !== i)) throw new ErreurCorridor(`${n.hote} est déjà dans la liste.`);
+      if (i < 0 && g.hosts.length >= 500) throw new ErreurCorridor('500 hosts au plus.');
+      if (i >= 0) g.hosts[i] = n;
+      else g.hosts.push(n);
+      if (ancien && ancien !== n.hote) {
+        for (const c of this.base.d.comptes) {
+          if (c.host === ancien) {
+            c.host = n.hote;
+            deplaces += 1;
+          }
+        }
+        for (const r of this.base.d.revendeurs) if (r.host === ancien) r.host = n.hote;
+      }
+      detail = i >= 0
+        ? `Host ${ancien}${ancien !== n.hote ? ` devenu ${n.hote} (${deplaces} compte(s))` : ' modifié'}`
+        : `Host ${n.hote} ajouté`;
+    }
+    this.base.noter(this.qui(acteur), 'hosts', detail);
+    this.base.sauverMaintenant();
+    return { reglages: g, deplaces, ...this.listeHosts(acteur) };
+  }
+
+  // Retirer un host de la liste : ses comptes et ses revendeurs passent sur
+  // le host par défaut.
+  supprimerHost(acteur, p) {
+    const g = this.base.reglages;
+    const hote = R.adresseHost(p.hote);
+    const i = g.hosts.findIndex((h) => h.hote === hote);
+    if (!hote || i < 0) throw new ErreurCorridor('Host introuvable (le host par défaut se vide dans son formulaire).', 404);
+    g.hosts.splice(i, 1);
+    let deplaces = 0;
+    for (const c of this.base.d.comptes) {
+      if (c.host === hote) {
+        c.host = '';
+        deplaces += 1;
+      }
+    }
+    for (const r of this.base.d.revendeurs) if (r.host === hote) r.host = '';
+    this.base.noter(this.qui(acteur), 'hosts', `Host ${hote} retiré : ${deplaces} compte(s) sur le host par défaut`);
+    this.base.sauverMaintenant();
+    return { reglages: g, deplaces, ...this.listeHosts(acteur) };
+  }
+
+  // Faire passer tous les comptes d'un host sur un autre (les siens pour un
+  // revendeur qui peut choisir le host). L'administrateur peut y joindre les
+  // revendeurs de ce host (leurs prochains comptes).
+  deplacerHost(acteur, p) {
+    const g = this.base.reglages;
+    const r = this.revendeurDe(acteur);
+    if (r && !r.hostLibre) throw new ErreurCorridor(`Vos comptes restent sur ${r.host || 'le host par défaut'}.`, 403);
+    const de = R.adresseHost(p.de);
+    if (!de) throw new ErreurCorridor('Choisissez le host à vider.');
+    const vers = this.hostPour(acteur, p.vers === undefined ? '' : p.vers);
+    if ((vers || g.cdn.hote) === de) throw new ErreurCorridor('Choisissez un autre host que celui à vider.');
+    const comptes = r ? this.base.comptesDe(r.id) : this.base.d.comptes;
+    let deplaces = 0;
+    for (const c of comptes) {
+      if (fiche.adresseHostDu(c, g) !== de) continue;
+      c.host = vers;
+      deplaces += 1;
+    }
+    let revendeurs = 0;
+    if (!r && p.revendeurs) {
+      for (const rv of this.base.d.revendeurs) {
+        if ((rv.host || g.cdn.hote) !== de) continue;
+        rv.host = vers;
+        revendeurs += 1;
+      }
+    }
+    this.base.noter(this.qui(acteur), 'hosts', `${deplaces} compte(s)${revendeurs ? ` et ${revendeurs} revendeur(s)` : ''} de ${de} vers ${vers || g.cdn.hote || 'le host par défaut'}`, r ? r.id : null);
+    this.base.sauverMaintenant();
+    return { deplaces, revendeurs, ...this.listeHosts(acteur) };
+  }
+
   // Champs d'un compte à créer, validés.
   lireChamps(p, acteur, test) {
     const g = this.base.reglages;
@@ -677,12 +885,14 @@ class Agent {
     if (champs.protocoles.includes('zivpn') && !udp.motDePasseZivpnLibre(this.base, nom, champs.motDePasse)) {
       throw new ErreurCorridor('Ce mot de passe sert déjà à un autre compte ZiVPN : choisissez-en un autre.');
     }
+    const host = this.hostPour(acteur, p.host, { revendeur: revendeur ? this.base.revendeur(revendeur) : null });
     const maintenant = Date.now();
     const c = {
       nom,
       motDePasse: champs.motDePasse,
       uuid: crypto.randomUUID(),
       lien: nouveauLien(),
+      host,
       revendeur,
       cree: maintenant,
       expire: R.finDepuis(maintenant, champs.jours, champs.heures),
@@ -699,7 +909,7 @@ class Agent {
     this.ombre.set(c.nom, { verrouille: false, expireJour: systeme.jourSecurite(c.expire) });
     this.base.ajouterCompte(c);
     this.base.noter(this.qui(acteur), test ? 'test_cree' : 'compte_cree',
-      `« ${c.nom} » créé : ${test ? `${champs.heures} h` : `${champs.jours} j`}, ${c.appareils} appareil(s), data ${c.quotaOctets ? formatOctets(c.quotaOctets) : 'illimitée'}`, revendeur);
+      `« ${c.nom} » créé : ${test ? `${champs.heures} h` : `${champs.jours} j`}, ${c.appareils} appareil(s), data ${c.quotaOctets ? formatOctets(c.quotaOctets) : 'illimitée'}${c.host ? `, host ${c.host}` : ''}`, revendeur);
     this.planifierSynchro();
     return { compte: this.vue(c), fiche: fiche.construire(c, g) };
   }
@@ -755,7 +965,12 @@ class Agent {
     if (zivpn && !udp.motDePasseZivpnLibre(this.base, c.nom, mdp || c.motDePasse)) {
       throw new ErreurCorridor('Ce mot de passe sert déjà à un autre compte ZiVPN : choisissez-en un autre.');
     }
+    const host = this.hostPour(acteur, p.host, { actuel: c.host || '' });
     const changes = [];
+    if (host !== (c.host || '')) {
+      c.host = host;
+      changes.push(`host ${host || 'par défaut'}`);
+    }
     if (mdp && mdp !== c.motDePasse) {
       systeme.changerMotsDePasse([{ nom: c.nom, motDePasse: mdp }]);
       const o = this.ombre.get(c.nom);
@@ -1074,6 +1289,9 @@ class Agent {
       protocoles: val('protocoles', (v) => R.protocoles(v), ['ssh', 'v2ray']),
       tests: val('tests', (v) => !!v, true),
       creerRevendeurs: val('creerRevendeurs', (v) => !!v, true),
+      // Host de ses nouveaux comptes, et s'il peut en choisir un autre.
+      host: val('host', (v) => this.hoteNormal(v, 'Host du revendeur'), ''),
+      hostLibre: val('hostLibre', (v) => !!v, true),
       note: val('note', (v) => R.texteCourt(v, 300), ''),
     };
     if (p.quotaGo !== undefined) r.quotaOctets = R.quota(p.quotaGo);
@@ -1106,7 +1324,14 @@ class Agent {
     const jours = p.jours === '' || p.jours === undefined || p.jours === null || Number(p.jours) === 0 ? null : R.entier(p.jours, 1, 3650, 'Validité (jours)');
     // Un sous-revendeur ne crée pas d'autres revendeurs, sauf si son parent le lui permet.
     const limites = this.lireRevendeur(p, parent
-      ? { creerRevendeurs: false, tests: !!parent.tests, protocoles: parent.protocoles.slice(), dureeMaxJours: parent.dureeMaxJours || null }
+      ? {
+        creerRevendeurs: false,
+        tests: !!parent.tests,
+        protocoles: parent.protocoles.slice(),
+        dureeMaxJours: parent.dureeMaxJours || null,
+        host: this.hoteNormalSur(parent.host),
+        hostLibre: !!parent.hostLibre,
+      }
       : {});
     const expire = jours ? Date.now() + jours * JOUR : null;
     if (parent) R.verifierSousRevendeur(parent, this.base, { ...limites, expire });
@@ -1264,6 +1489,7 @@ class Agent {
         protocoles: c.protocoles,
         bloque: !!c.bloque,
         test: !!c.test,
+        host: c.host || '',
         note: c.note || '',
       }))
       : [];
@@ -1288,6 +1514,8 @@ class Agent {
           protocoles: r.protocoles,
           tests: !!r.tests,
           creerRevendeurs: !!r.creerRevendeurs,
+          host: r.host || '',
+          hostLibre: !!r.hostLibre,
           note: r.note || '',
           cree: r.cree || null,
           enCours: this.base.comptesDe(r.id).filter((c) => !c.expire || c.expire > maintenant).length,
@@ -1440,6 +1668,7 @@ class Agent {
           protocoles,
           bloque: !!x.bloque,
           test: !!x.test,
+          host: this.hostConnu(x.host),
           note: R.texteCourt(x.note),
         };
         systeme.creerUtilisateur(c.nom, c.motDePasse, c.expire, { motDePasseApres: true });
@@ -1483,7 +1712,7 @@ class Agent {
       }
       try {
         const nom = String(x.nom).toLowerCase();
-        const limites = this.lireRevendeur(x, {});
+        const limites = this.lireRevendeur({ ...x, host: this.hostConnu(x.host) }, {});
         const quota = Number(x.quotaOctets);
         limites.quotaOctets = Number.isFinite(quota) && quota > 0 ? quota : null;
         const parent = x.parent ? this.base.revendeurParNom(String(x.parent).toLowerCase()) : null;
@@ -1592,10 +1821,14 @@ class Agent {
     for (const x of publics) if (internes.includes(x) || x === n.ports.ssh) throw new ErreurCorridor(`Le port ${x} est réservé.`);
     n.domaine = String(n.domaine || '').trim().toLowerCase();
     if (n.domaine && !/^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/.test(n.domaine)) throw new ErreurCorridor('Nom de domaine invalide (exemple : vpn.mondomaine.com).');
-    n.cdn.hote = String(n.cdn.hote || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
-    if (n.cdn.hote && !/^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/.test(n.cdn.hote)) throw new ErreurCorridor('Adresse CDN invalide (exemple : d1234abcd.cloudfront.net).');
-    // La payload tient sur une ligne : les sauts de ligne s'écrivent [crlf].
-    n.cdn.payload = String(n.cdn.payload || '').replace(/[\r\n]+/g, '').trim().slice(0, 4000) || reglagesParDefaut().cdn.payload;
+    // Host par défaut (le CDN). Les autres hosts ne changent que par les
+    // actions hosts.* : une page restée ouverte ne les remet pas en arrière.
+    const cdn = R.host(n.cdn, { defaut: true });
+    n.cdn = { ...cdn, payload: cdn.payload || reglagesParDefaut().cdn.payload };
+    n.hosts = g.hosts;
+    if (n.cdn.hote && n.hosts.some((h) => h.hote === n.cdn.hote)) {
+      throw new ErreurCorridor(`${n.cdn.hote} est déjà dans la liste des hosts : retirez-le de la liste, puis donnez-le comme host par défaut.`);
+    }
     n.ip = String(n.ip || '').trim();
     if (n.ip && !/^\d{1,3}(\.\d{1,3}){3}$/.test(n.ip)) throw new ErreurCorridor('IP invalide.');
     n.email = String(n.email || '').trim();
@@ -1660,6 +1893,7 @@ class Agent {
     }
     const portPanelChange = n.ports.panel !== g.ports.panel;
     this.base.d.reglages = n;
+    this.normaliserHosts();
     this.base.noter(this.qui(acteur), 'reglages', 'Réglages du serveur modifiés');
     this.base.sauverMaintenant();
     const erreurs = this.toutAppliquer();
@@ -2021,6 +2255,10 @@ const ACTIONS = {
   'comptes.supprimerExpires': { role: 'tous', f(a) { return this.supprimerExpires(a); } },
   'comptes.fiche': { role: 'tous', f(a, p) { return this.ficheCompte(a, p); } },
   'comptes.historique': { role: 'tous', f(a, p) { return this.historiqueCompte(a, p); } },
+  'hosts.liste': { role: 'tous', f(a) { return this.listeHosts(a); } },
+  'hosts.enregistrer': { role: 'admin', f(a, p) { return this.enregistrerHost(a, p); } },
+  'hosts.supprimer': { role: 'admin', f(a, p) { return this.supprimerHost(a, p); } },
+  'hosts.deplacer': { role: 'tous', f(a, p) { return this.deplacerHost(a, p); } },
   'comptes.nouveauLien': { role: 'tous', f(a, p) { return this.remplacerLien(a, p); } },
   'comptes.alerteTest': { role: 'tous', f(a, p) { return this.alerteTest(a, p); } },
   'telegram.delier': {

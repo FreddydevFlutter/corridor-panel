@@ -488,3 +488,17 @@ table.liste { width: 100%; border-collapse: collapse; }
 .graphe-detail table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
 .graphe-detail td { padding: 5px 0; border-top: 1px solid var(--bord); }
 .graphe-detail td + td { text-align: right; padding-right: 6px; white-space: nowrap; }
+
+/* Hosts : une ligne par host (adresse, comptes, actions). */
+.hosts-liste { display: flex; flex-direction: column; }
+.host-ligne { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 12px; align-items: center; padding: 10px 0; border-bottom: 1px dashed var(--bord); }
+.host-ligne:last-child { border-bottom: 0; }
+.host-nom { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.host-nom b, .host-nom .mono { overflow-wrap: anywhere; }
+.host-nom .badge { margin-right: 4px; }
+.host-chiffres { white-space: nowrap; text-align: right; }
+[data-host] [data-host-autre] { margin-top: 8px; }
+@media (max-width: 860px) {
+  .host-ligne { grid-template-columns: minmax(0, 1fr) auto; }
+  .host-ligne .actions-ligne { grid-column: 1 / -1; justify-content: flex-start; }
+}

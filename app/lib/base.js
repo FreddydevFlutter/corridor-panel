@@ -48,11 +48,19 @@ function reglagesParDefaut() {
     domaine: '',
     ip: '',
     email: '',
-    // Adresse d'un CDN devant le VPS (CloudFront, Cloudflare…) : la fiche
-    // donne aussi la payload et les liens V2Ray qui passent par lui. Dans la
-    // payload, [cdn] devient cette adresse ; [crlf], [host], [ua]… restent
-    // pour l'application du client.
-    cdn: { hote: '', payload: PAYLOAD_CDN },
+    // Host par défaut : l'adresse d'un CDN devant le VPS (CloudFront,
+    // Cloudflare…). La fiche donne aussi la payload et les liens V2Ray qui
+    // passent par lui. Dans la payload, [cdn] devient cette adresse ; [crlf],
+    // [host], [ua]… restent pour l'application du client. connexion : adresse
+    // où l'application se connecte, et sni : nom annoncé en TLS (vides : hote,
+    // qui reste l'en-tête Host).
+    // type : cdn (SSH par payload et V2Ray) ou relais (relais WebSocket,
+    // V2Ray seulement, en TLS sur 443).
+    cdn: { hote: '', connexion: '', sni: '', payload: PAYLOAD_CDN, type: 'cdn' },
+    // Autres hosts, au choix pour chaque compte (et chaque revendeur) :
+    // { hote, nom, connexion, sni, payload, type } ; un champ vide prend
+    // celui du host par défaut. Seules les actions hosts.* les changent.
+    hosts: [],
     ports: {
       ssh: 22,
       http: [80], // payload, WebSocket, SSH direct (HAProxy)
@@ -151,6 +159,8 @@ class Base {
       c.appareils = Number(c.appareils) || 1;
       if (!c.uuid) c.uuid = crypto.randomUUID();
       if (!c.lien) c.lien = nouveauLien();
+      // Host du compte (vide : le host par défaut du serveur).
+      c.host = typeof c.host === 'string' ? c.host : '';
     }
     for (const r of v.revendeurs) {
       r.protocoles = Array.isArray(r.protocoles) ? r.protocoles : ['ssh', 'v2ray'];
@@ -159,7 +169,12 @@ class Base {
       // Sous-revendeurs : le revendeur qui l'a créé (null : l'administrateur).
       r.parent = Number(r.parent) || null;
       r.creerRevendeurs = r.creerRevendeurs !== false;
+      // Host de ses nouveaux comptes (vide : celui du serveur), et s'il peut
+      // en choisir un autre (un host du serveur ou le sien).
+      r.host = typeof r.host === 'string' ? r.host : '';
+      r.hostLibre = r.hostLibre !== false;
     }
+    v.reglages.hosts = (Array.isArray(v.reglages.hosts) ? v.reglages.hosts : []).filter((h) => h && typeof h.hote === 'string' && h.hote);
     for (const a of v.admins) a.ver = Number(a.ver) || 1;
     return v;
   }
@@ -256,4 +271,4 @@ class Base {
   }
 }
 
-module.exports = { Base, reglagesParDefaut, completer, nouveauLien, SITES_BLOQUES };
+module.exports = { Base, reglagesParDefaut, completer, nouveauLien, SITES_BLOQUES, PAYLOAD_CDN };

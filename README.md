@@ -53,10 +53,29 @@ liens V2Ray.
   500 Mo consommés, à 80 % et 100 % du forfait, avant la fin du compte.
 - **CDN** (CloudFront, Cloudflare…) : la fiche donne aussi la payload et les
   liens V2Ray qui passent par lui ; la payload se règle dans le panel.
+- **Hosts** (Serveur > Hosts) : le CDN est le host par défaut ; on en ajoute
+  d'autres (autres distributions CDN), chacun avec son nom, et au besoin sa
+  propre adresse de connexion, son SNI et sa payload (vides : ceux du host
+  par défaut). À la création d'un compte ou dans **Modifier**, on prend un
+  host de la liste ou on tape le propre host du compte : sa payload CDN, ses
+  lignes HTTP Custom et ses liens V2Ray (VLESS, VMESS, Trojan en WebSocket
+  TLS) le prennent, l'en-tête Host changeant d'un compte à l'autre. Le
+  panneau **Hosts** de la page Comptes montre chaque host avec ses comptes,
+  filtre la liste et déplace tous les comptes d'un host vers un autre ;
+  changer l'adresse d'un host y emmène ses comptes. Chaque revendeur peut
+  avoir son host (celui de ses nouveaux comptes), imposé ou non (« Peut
+  choisir un autre host »), et un host imposé l'est aussi à ses
+  sous-revendeurs. Un host n'est repris lors d'un déplacement de revendeurs
+  que s'il existe aussi sur le nouveau serveur. Un host de type **relais
+  WebSocket** (un relais sur Cloud Run, par exemple) ne fait passer que le
+  V2Ray : ses fiches ne donnent que les liens TLS sur 443, sans payload SSH.
+  Le relais vise le VPS en `ws://` clair sur le port 80 (IP:80) ; le proxy
+  envoie les chemins `/vless`, `/vmess` et `/trojan` (avec ou sans `?ed=`) à
+  Xray, quel que soit le Host.
 - **Import de NOVA XTUNNEL** : les comptes de `/etc/novaxtunnel/users.db`,
   avec leur data consommée, en cochant ceux à reprendre.
 - **Robot Telegram** de l'administrateur : `/client`, `/test`, `/revendeur`,
-  `/prolonger`, `/supprimer`, `/fiche`, `/liste`, `/quota`, sans ouvrir le
+  `/prolonger`, `/supprimer`, `/fiche`, `/liste`, `/host`, `/hosts`, `/quota`, sans ouvrir le
   panel. Jeton de @BotFather dans **Serveur > Telegram** ; seules les
   discussions liées par un code à 6 chiffres sont obéies ; aucun port à
   ouvrir. Les **revendeurs** s'y lient avec leur propre code (**Mon compte**)
@@ -133,6 +152,8 @@ corridor test 3                            # test de 3 heures
 corridor prolonger paul 30
 corridor fiche paul
 corridor lien paul                         # lien de suivi du client
+corridor host paul d5678efgh.cloudfront.net   # host du compte (defaut : celui du serveur)
+corridor hosts                             # les hosts et leurs comptes
 corridor liste | connectes
 corridor regler domaine vpn.mondomaine.com
 corridor regler cdn d1234abcd.cloudfront.net
@@ -145,8 +166,8 @@ corridor sauvegarder /root/corridor.json
 
 Origine : votre domaine (jamais l'IP), **HTTP only**, port **80**.
 Comportement : **HTTP and HTTPS**, toutes les méthodes, **CachingDisabled**,
-**AllViewerExceptHostHeader**. Puis dans le panel, **Serveur > Général >
-Adresse CDN**. Le proxy répond un vrai `101` WebSocket (avec
+**AllViewerExceptHostHeader**. Puis dans le panel, **Serveur > Hosts >
+Adresse CDN** (une autre distribution : **Ajouter un host**). Le proxy répond un vrai `101` WebSocket (avec
 `Sec-WebSocket-Accept`) : CloudFront laisse passer le tunnel. Si le pare-feu
 AWS (WAF) est actif, la payload doit contenir un `User-Agent`.
 

@@ -74,6 +74,56 @@ function texteCourt(v, max = 200) {
   return String(v || '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, max);
 }
 
+// --- Hosts ---------------------------------------------------------------------
+
+const RE_DOMAINE = /^([a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?\.)+[a-z]{2,63}$/;
+const RE_IPV4 = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
+
+// Une adresse collée telle quelle (« https://d123.cloudfront.net/ ») devient
+// le seul nom : sans http://, chemin, port ni point final.
+function nettoyerAdresse(v) {
+  return String(v || '').trim().toLowerCase()
+    .replace(/^[a-z][a-z0-9+.-]*:\/\//, '')
+    .replace(/[/?#].*$/, '')
+    .replace(/:\d+$/, '')
+    .replace(/\.$/, '');
+}
+
+// Nom d'un host (en-tête Host, SNI) : un nom de domaine, ou vide.
+function adresseHost(v, libelle = 'Host') {
+  const h = nettoyerAdresse(v);
+  if (h && (h.length > 253 || !RE_DOMAINE.test(h))) erreur(`${libelle} invalide : « ${h} » (exemple : d1234abcd.cloudfront.net).`);
+  return h;
+}
+
+// Adresse où l'application se connecte : un nom de domaine ou une IPv4, ou vide.
+function adresseConnexion(v, libelle = 'Adresse de connexion') {
+  const h = nettoyerAdresse(v);
+  if (h && !RE_IPV4.test(h) && (h.length > 253 || !RE_DOMAINE.test(h))) erreur(`${libelle} invalide : « ${h} » (un nom de domaine ou une IP).`);
+  return h;
+}
+
+// Un host, validé. Le host par défaut (le CDN) peut avoir une adresse vide
+// (aucun CDN) ; les autres ont une adresse et un nom facultatif.
+function host(x, { defaut = false } = {}) {
+  const v = x && typeof x === 'object' ? x : {};
+  const h = {
+    hote: adresseHost(v.hote, defaut ? 'Adresse CDN' : 'Host'),
+    connexion: adresseConnexion(v.connexion),
+    sni: adresseHost(v.sni, 'SNI'),
+    // La payload tient sur une ligne : les sauts de ligne s'écrivent [crlf].
+    payload: String(v.payload || '').replace(/[\r\n]+/g, '').trim().slice(0, 4000),
+    // cdn : SSH par payload et V2Ray (CloudFront…) ; relais : un relais
+    // WebSocket (Cloud Run…), V2Ray seulement, en TLS sur 443.
+    type: v.type === 'relais' ? 'relais' : 'cdn',
+  };
+  if (!defaut) {
+    if (!h.hote) erreur('Donnez l\'adresse du host (exemple : d1234abcd.cloudfront.net).');
+    h.nom = texteCourt(v.nom, 40);
+  }
+  return h;
+}
+
 // --- État d'un compte ---------------------------------------------------------
 
 // actif | expire | quota | bloque | revendeur
@@ -294,6 +344,11 @@ function verifierSousRevendeur(parent, base, nouveau, ancien = null) {
   if (parent.expire && (!nouveau.expire || nouveau.expire > parent.expire)) {
     erreur(`Fin du sous-revendeur : au plus tard le ${dateFr(parent.expire)}, la fin de votre propre compte.`);
   }
+  // Un revendeur dont le host est imposé l'impose aussi à ses sous-revendeurs.
+  if (!parent.hostLibre) {
+    if ((nouveau.host || '') !== (parent.host || '')) erreur(`Host : vos comptes restent sur ${parent.host || 'le host par défaut'}, ceux de vos sous-revendeurs aussi.`);
+    if (nouveau.hostLibre) erreur('Vous ne pouvez pas choisir le host de vos comptes : vous ne pouvez pas le permettre.');
+  }
   // Ses limites ne descendent pas sous ce qu'il a déjà réparti.
   if (ancien) {
     const a = statsRevendeur(ancien, base);
@@ -323,6 +378,9 @@ module.exports = {
   quota,
   protocoles,
   texteCourt,
+  adresseHost,
+  adresseConnexion,
+  host,
   etatCompte,
   etatRevendeur,
   statsRevendeur,

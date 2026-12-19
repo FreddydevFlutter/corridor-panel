@@ -13,12 +13,14 @@ const crypto = require('crypto');
 const { journal, dateFr, resteLisible, formatOctets, SIMULATION } = require('./commun');
 
 const COMMANDES = [
-  '/client nom motdepasse jours [appareils] [Go]',
+  '/client nom motdepasse jours [appareils] [Go] [host]',
   '/test heures',
   '/prolonger nom jours',
   '/supprimer nom',
   '/fiche nom',
   '/liste',
+  '/host nom adresse : changer le host d\'un compte (« defaut » : celui du serveur)',
+  '/hosts : les hosts et leurs comptes',
 ];
 const FIN_AIDE = ['', 'Exemple : /client paul 1234 30 2 10', 'Mot de passe « - » : automatique. Go 0 : illimité.'];
 
@@ -151,13 +153,15 @@ const COMMANDES_REVENDEUR = [
   ['supprimer', 'Supprimer un compte : nom'],
   ['fiche', 'Fiche et liens d\'un compte : nom'],
   ['liste', 'Liste des comptes'],
+  ['host', 'Changer le host d\'un compte : nom adresse (ou defaut)'],
+  ['hosts', 'Les hosts et leurs comptes'],
   ['quota', 'Ce qui vous reste : comptes, appareils, data'],
   ['aide', 'Toutes les commandes'],
   ['lier', 'Lier cette discussion : code du panel'],
   ['delier', 'Délier cette discussion'],
 ];
 const COMMANDES_ADMIN = [
-  ...COMMANDES_REVENDEUR.slice(0, 6),
+  ...COMMANDES_REVENDEUR.slice(0, 8),
   ['revendeur', 'Créer un revendeur : nom motdepasse comptes jours [appareils] [Go]'],
   ['limites', 'Limites d\'un revendeur : nom comptes [appareils] [Go]'],
   ['quota', 'Quotas des revendeurs : [nom]'],
@@ -378,12 +382,28 @@ class Telegram {
       case '/help':
         return revendeur ? AIDE_REVENDEUR : AIDE;
       case '/client': {
-        if (a.length < 3) return 'Usage : /client nom motdepasse jours [appareils] [Go]';
+        if (a.length < 3) return 'Usage : /client nom motdepasse jours [appareils] [Go] [host]';
         const r = ag.creerCompte(acteur, {
           nom: a[0], motDePasse: mdp(a[1]), jours: Number(a[2]), appareils: Number(a[3] || 1), quotaGo: Number(a[4] || 0),
           protocoles,
+          ...(a[5] !== undefined ? { host: a[5] } : {}),
         });
         return r.fiche.texte;
+      }
+      case '/host': {
+        if (a.length < 2) return 'Usage : /host nom adresse\n« defaut » : le host par défaut du serveur.';
+        ag.modifierCompte(acteur, { nom: a[0], host: a[1] });
+        return ag.ficheCompte(acteur, { nom: a[0] }).fiche.texte;
+      }
+      case '/hosts': {
+        const d = ag.listeHosts(acteur);
+        if (!d.hosts.length) return 'Aucun host : l\'adresse du CDN se règle dans le panel (Serveur → Hosts).';
+        const lignes = d.hosts.map((h) => `🌐 ${h.nom ? `${h.nom} · ` : ''}${h.hote}${h.defaut ? ' (par défaut)' : ''}${h.propre ? ' (propre host)' : ''} : ${h.comptes} compte(s), ${h.enLigne} en ligne`);
+        return [
+          `${d.hosts.length} host(s)`, '', ...lignes,
+          ...(d.sansHost ? ['', `${d.sansHost} compte(s) sans CDN`] : []),
+          ...(d.libre ? [] : ['', `Vos comptes restent sur ${d.hostRevendeur || d.defaut}.`]),
+        ].join('\n');
       }
       case '/test': {
         const r = ag.creerCompte(acteur, { heures: Number(a[0] || 2), protocoles }, true);

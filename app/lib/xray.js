@@ -220,11 +220,17 @@ function consommation() {
 // Liens à donner au client (TLS sur le premier port SSL, et en clair sur le
 // premier port HTTP). Par un CDN : options.cdn (ports 443 et 80, et pas de
 // VLESS sans TLS, que les applications récentes refusent).
+// options.connexion : adresse où l'application se connecte, et options.sni :
+// nom annoncé en TLS (les deux, par défaut : hote, qui reste l'en-tête Host).
+// options.relais : un relais WebSocket (Cloud Run…), TLS sur 443 seulement.
 function liens(c, hote, reglages, options = {}) {
   const cdn = !!options.cdn;
+  const adresse = options.connexion || hote;
+  const sni = options.sni || hote;
   const portTls = cdn ? 443 : reglages.ports.tls[0];
   const portHttp = cdn ? 80 : reglages.ports.http[0];
-  const etiquette = cdn ? 'CDN ' : '';
+  const relais = cdn && !!options.relais;
+  const etiquette = cdn ? (relais ? 'RELAIS ' : 'CDN ') : '';
   const nom = (suffixe) => encodeURIComponent(`${reglages.marque.nom} ${c.nom} ${etiquette}${suffixe}`);
   const r = [];
   const variantes = [];
@@ -233,19 +239,20 @@ function liens(c, hote, reglages, options = {}) {
   for (const v of variantes) {
     if (cdn && !v.tls) continue;
     const q = new URLSearchParams({ encryption: 'none', security: v.tls ? 'tls' : 'none', type: 'ws', host: hote, path: reglages.v2ray.vless });
-    if (v.tls) q.set('sni', hote);
-    r.push({ type: 'VLESS', tls: v.tls, port: v.port, cdn, url: `vless://${c.uuid}@${hote}:${v.port}?${q}#${nom(`VLESS ${v.port}`)}` });
+    if (v.tls) q.set('sni', sni);
+    r.push({ type: 'VLESS', tls: v.tls, port: v.port, cdn, url: `vless://${c.uuid}@${adresse}:${v.port}?${q}#${nom(`VLESS ${v.port}`)}` });
   }
   for (const v of variantes) {
+    if (relais && !v.tls) continue;
     const vmess = {
-      v: '2', ps: `${reglages.marque.nom} ${c.nom} ${etiquette}VMESS ${v.port}`, add: hote, port: String(v.port), id: c.uuid, aid: '0',
-      scy: 'auto', net: 'ws', type: 'none', host: hote, path: reglages.v2ray.vmess, tls: v.tls ? 'tls' : '', sni: v.tls ? hote : '',
+      v: '2', ps: `${reglages.marque.nom} ${c.nom} ${etiquette}VMESS ${v.port}`, add: adresse, port: String(v.port), id: c.uuid, aid: '0',
+      scy: 'auto', net: 'ws', type: 'none', host: hote, path: reglages.v2ray.vmess, tls: v.tls ? 'tls' : '', sni: v.tls ? sni : '',
     };
     r.push({ type: 'VMESS', tls: v.tls, port: v.port, cdn, url: `vmess://${Buffer.from(JSON.stringify(vmess)).toString('base64')}` });
   }
   if (portTls) {
-    const q = new URLSearchParams({ security: 'tls', type: 'ws', host: hote, path: reglages.v2ray.trojan, sni: hote });
-    r.push({ type: 'TROJAN', tls: true, port: portTls, cdn, url: `trojan://${c.uuid}@${hote}:${portTls}?${q}#${nom(`TROJAN ${portTls}`)}` });
+    const q = new URLSearchParams({ security: 'tls', type: 'ws', host: hote, path: reglages.v2ray.trojan, sni });
+    r.push({ type: 'TROJAN', tls: true, port: portTls, cdn, url: `trojan://${c.uuid}@${adresse}:${portTls}?${q}#${nom(`TROJAN ${portTls}`)}` });
   }
   return r;
 }

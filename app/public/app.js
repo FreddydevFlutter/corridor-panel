@@ -171,6 +171,7 @@
     whatsapp: P('<path d="M3 21l1.6-4.7A8.5 8.5 0 1 1 8 19.6z"/><path d="M9 9.5c0 3 2.5 5.5 5.5 5.5l1.5-1.5-2-1-1 1c-1-.5-2-1.5-2.5-2.5l1-1-1-2z"/>'),
     telegram: P('<path d="M21 4L3 11l6 2 2 6 3-4 5 4z"/><path d="M9 13l12-9"/>'),
     lune: P('<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>'),
+    globe: P('<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>'),
   };
   let nLogo = 0;
   const logo = () => { nLogo += 1; return `<svg viewBox="0 0 64 64"><defs><linearGradient id="lg${nLogo}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#22d3ee"/><stop offset="1" stop-color="#8b7bff"/></linearGradient></defs><rect width="64" height="64" rx="16" fill="#0c1222"/><path d="M44 20.5A16 16 0 1 0 44 43.5" fill="none" stroke="url(#lg${nLogo})" stroke-width="7" stroke-linecap="round"/><path d="M22 32h22m-6-6 6 6-6 6" fill="none" stroke="#e8ecf6" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`; };
@@ -186,6 +187,9 @@
     // Recherche de la page Revendeurs (gardée quand la page se redessine)
     rechercheRev: '',
     filtreRevendeur: null,
+    // Host choisi dans le panneau Hosts : la liste des comptes n'en montre que les siens.
+    filtreHost: null,
+    hostsServeur: [],
     selection: new Set(),
     minuteries: [],
     reglages: null,
@@ -518,7 +522,8 @@
     const q = S.recherche.toLowerCase();
     return S.comptes.filter((c) => f(c)
       && (!S.filtreRevendeur || (c.revendeur && c.revendeur.id === S.filtreRevendeur))
-      && (!q || c.nom.toLowerCase().includes(q) || (c.note || '').toLowerCase().includes(q) || (c.revendeur && c.revendeur.nom.includes(q))));
+      && (!S.filtreHost || c.hostEffectif === S.filtreHost)
+      && (!q || c.nom.toLowerCase().includes(q) || (c.note || '').toLowerCase().includes(q) || (c.revendeur && c.revendeur.nom.includes(q)) || (c.host || '').includes(q)));
   }
 
   function ligneCompte(c) {
@@ -526,7 +531,7 @@
     return `<tr data-nom="${esc(c.nom)}">
       <td class="case"><input type="checkbox" data-choix="${esc(c.nom)}" ${S.selection.has(c.nom) ? 'checked' : ''} aria-label="${esc(c.nom)}"></td>
       <td data-l="${t('Compte')}"><div class="nom">${esc(c.nom)}${c.test ? `<span class="badge b-test">${t('Test')}</span>` : ''}</div>
-        <div class="petit muet">${[c.revendeur && admin() ? `🏪 ${esc(c.revendeur.nom)}` : '', esc(c.note)].filter(Boolean).join(' · ')}</div></td>
+        <div class="petit muet">${[c.revendeur && admin() ? `🏪 ${esc(c.revendeur.nom)}` : '', c.host ? `🌐 ${esc(c.host)}` : '', esc(c.note)].filter(Boolean).join(' · ')}</div></td>
       <td data-l="${t('État')}"><span class="badge b-${c.etat}">${esc(langue === 'en' ? c.etat : c.libelleEtat)}</span></td>
       <td data-l="${t('Fin')}"><div>${fmtDate(c.expire)}</div><div class="petit muet">${reste(c.expire)}</div></td>
       <td data-l="${t('Appareils')}"><span class="${c.enLigne ? 'en-ligne' : 'muet'}">${c.enLigne}</span> / ${c.appareils}</td>
@@ -575,7 +580,12 @@
   async function pageComptes() {
     const c = $('#contenu');
     const titreRev = S.filtreRevendeur ? (S.revendeurs.find((r) => r.id === S.filtreRevendeur) || {}).nom : null;
-    c.innerHTML = `${entete(t('Comptes'), titreRev ? `🏪 ${esc(titreRev)} · <a href="#" data-action="tous-revendeurs">${langue === 'en' ? 'show all' : 'voir tout'}</a>` : (langue === 'en' ? 'SSH, V2Ray and UDP accounts' : 'Comptes SSH, V2Ray et UDP'),
+    const voirTout = langue === 'en' ? 'show all' : 'voir tout';
+    const filtres = [
+      titreRev ? `🏪 ${esc(titreRev)} · <a href="#" data-action="tous-revendeurs">${voirTout}</a>` : '',
+      S.filtreHost ? `🌐 ${esc(S.filtreHost)} · <a href="#" data-action="tous-hosts">${voirTout}</a>` : '',
+    ].filter(Boolean).join(' &nbsp; ');
+    c.innerHTML = `${entete(t('Comptes'), filtres || (langue === 'en' ? 'SSH, V2Ray and UDP accounts' : 'Comptes SSH, V2Ray et UDP'),
       `<button class="btn primaire" data-action="nouveau">${I.plus}${t('Nouveau compte')}</button>
        <button class="btn" data-action="test">${I.test}${t('Test')}</button>
        <button class="btn" data-action="multiples">${I.groupe}${t('Plusieurs comptes')}</button>`)}
@@ -583,6 +593,7 @@
         <div class="recherche">${I.loupe}<input class="entree" id="recherche" placeholder="${t('Rechercher')}…" value="${esc(S.recherche)}" autocomplete="off"></div>
         <div class="filtres">${FILTRES.map(([id, nom]) => `<button class="filtre" data-filtre="${id}">${t(nom)} <b>0</b></button>`).join('')}</div>
         <span class="muet"></span>
+        <button class="btn fantome petit" data-action="hosts">${I.globe}Hosts</button>
         <button class="btn fantome petit" data-action="csv">${I.export}${t('Exporter (CSV)')}</button>
         <button class="btn fantome petit" data-action="supprimer-expires">${I.poubelle}${t('Supprimer les expirés')}</button>
       </div>
@@ -609,6 +620,136 @@
       ${S.revendeurs.map((r) => `<option value="${r.id}" ${actuel === r.id ? 'selected' : ''}>${esc(r.nom)}</option>`).join('')}</select></div>`;
   }
 
+  // --- Hosts ----------------------------------------------------------------
+  // Le host d'un compte : un host du serveur (le host par défaut, ou un de la
+  // liste) ou son propre host, qui va dans sa payload CDN et ses liens V2Ray.
+  // Un revendeur dont le host est imposé n'a pas le choix.
+  const nomHost = (h) => `${h.nom ? `${h.nom} · ${h.hote}` : h.hote}${h.type === 'relais' ? ` (${langue === 'en' ? 'relay, V2Ray only' : 'relais, V2Ray seulement'})` : ''}`;
+
+  // Propres hosts (hors liste du serveur) déjà donnés à des comptes.
+  function hostsPropres() {
+    const serveur = new Set(S.profil.hosts.map((h) => h.hote));
+    return [...new Set(S.comptes.map((c) => c.host).filter((h) => h && !serveur.has(h)))].sort();
+  }
+
+  // actuel : host du compte ('' : le host par défaut).
+  function choixHost(actuel, { libelle = 'Host', aide = true } = {}) {
+    const p = S.profil;
+    const defaut = p.hostDefaut;
+    if (!p.hostLibre) {
+      const h = p.hostRevendeur || defaut;
+      return h ? `<div class="champ"><label>${libelle}</label><div class="encart petit">🌐 ${esc(h)}</div></div>` : '';
+    }
+    const autres = p.hosts.filter((h) => !h.defaut);
+    const propres = hostsPropres();
+    const v = actuel || '';
+    const autre = !!v && !autres.some((h) => h.hote === v) && !propres.includes(v);
+    return `<div class="champ" data-host><label>${libelle}</label>
+      <select class="entree" data-host-choix aria-label="${libelle}">
+        <option value="" ${v ? '' : 'selected'}>${defaut ? `${langue === 'en' ? 'Default' : 'Par défaut'} · ${esc(nomHost(p.hosts.find((h) => h.defaut) || { hote: defaut }))}` : (langue === 'en' ? 'Default (no CDN)' : 'Par défaut (aucun CDN)')}</option>
+        ${autres.map((h) => `<option value="${esc(h.hote)}" ${v === h.hote ? 'selected' : ''}>${esc(nomHost(h))}</option>`).join('')}
+        ${propres.length ? `<optgroup label="${langue === 'en' ? 'Own hosts already given' : 'Propres hosts déjà donnés'}">${propres.map((h) => `<option value="${esc(h)}" ${v === h ? 'selected' : ''}>${esc(h)}</option>`).join('')}</optgroup>` : ''}
+        <option value="__autre" ${autre ? 'selected' : ''}>${langue === 'en' ? 'Its own host…' : 'Son propre host…'}</option>
+      </select>
+      <input class="entree mono ${autre ? '' : 'cache'}" data-host-autre value="${autre ? esc(v) : ''}" placeholder="d1234abcd.cloudfront.net" autocapitalize="none" spellcheck="false" maxlength="253" aria-label="${langue === 'en' ? 'Own host' : 'Propre host'}">
+      ${aide ? `<span class="aide">${langue === 'en' ? 'Goes into the CDN payload and the V2Ray links of the account.' : 'Va dans la payload CDN et les liens V2Ray du compte.'}</span>` : ''}
+    </div>`;
+  }
+
+  // Host choisi dans une fenêtre (undefined : pas de choix possible).
+  function lireHost(zone) {
+    const s = $('[data-host-choix]', zone);
+    if (!s) return undefined;
+    return s.value === '__autre' ? $('[data-host-autre]', zone).value.trim() : s.value;
+  }
+
+  function poserHost(zone, h) {
+    const s = $('[data-host-choix]', zone);
+    if (!s) return;
+    const autre = $('[data-host-autre]', zone);
+    const connu = [...s.options].some((o) => o.value === (h || '') && o.value !== '__autre');
+    s.value = connu ? (h || '') : '__autre';
+    autre.value = connu ? '' : h;
+    autre.classList.toggle('cache', connu);
+  }
+
+  function brancherHost(zone) {
+    const s = $('[data-host-choix]', zone);
+    if (!s) return;
+    const autre = $('[data-host-autre]', zone);
+    s.addEventListener('change', () => {
+      autre.classList.toggle('cache', s.value !== '__autre');
+      if (s.value === '__autre') autre.focus();
+    });
+    // L'administrateur qui confie le compte à un revendeur : le host de ce revendeur.
+    const rv = $('[name=revendeur]', zone);
+    if (rv && $('[data-host]', zone)) {
+      rv.addEventListener('change', () => {
+        const r = S.revendeurs.find((x) => x.id === Number(rv.value));
+        poserHost(zone, r ? r.host : '');
+      });
+    }
+  }
+
+  // Panneau Hosts de la page Comptes : chaque host et ses comptes.
+  async function fenetreHosts() {
+    const d = await essayer(() => api('hosts.liste'));
+    if (!d) return;
+    const en = langue === 'en';
+    const ligne = (h) => `<div class="host-ligne" data-hote="${esc(h.hote)}">
+      <div class="host-nom"><b>${esc(h.nom || h.hote)}</b>${h.nom ? `<span class="petit muet mono">${esc(h.hote)}</span>` : ''}
+        <span>${h.defaut ? `<span class="badge b-actif">${en ? 'default' : 'par défaut'}</span>` : ''}${h.propre ? `<span class="badge b-neutre">${en ? 'own host' : 'propre host'}</span>` : ''}${badgeType(h)}</span></div>
+      <div class="host-chiffres"><b>${h.comptes}</b> <span class="petit muet">${en ? 'account(s)' : 'compte(s)'} · ${h.enLigne} ${t('En ligne').toLowerCase()}</span></div>
+      <div class="actions-ligne">
+        <button class="btn petit" type="button" data-voir ${h.comptes ? '' : 'disabled'}>${I.comptes}${t('Comptes')}</button>
+        ${d.libre && h.comptes ? `<button class="btn petit fantome" type="button" data-deplacer>${en ? 'Move…' : 'Déplacer…'}</button>` : ''}
+      </div></div>`;
+    const f = fenetre({
+      titre: '🌐 Hosts',
+      large: true,
+      corps: `<p class="petit muet">${en ? 'The host of an account goes into its CDN payload and V2Ray links. Choose it when creating or editing an account.' : 'Le host d\'un compte va dans sa payload CDN et ses liens V2Ray. Il se choisit à la création du compte ou dans « Modifier ».'}${d.libre ? '' : ` ${en ? 'Your accounts stay on' : 'Vos comptes restent sur'} <b>${esc(d.hostRevendeur || d.defaut)}</b>.`}</p>
+        <div class="hosts-liste">${d.hosts.length ? d.hosts.map(ligne).join('') : `<div class="vide">${I.globe}<div>${en ? 'No host yet: the CDN address is set in Server → Hosts.' : 'Aucun host : l\'adresse du CDN se règle dans Serveur → Hosts.'}</div></div>`}</div>
+        ${d.sansHost ? `<p class="petit muet">${d.sansHost} ${en ? 'account(s) without CDN.' : 'compte(s) sans CDN.'}</p>` : ''}`,
+      pied: `${admin() ? `<button class="btn" data-gerer>${I.serveur}${en ? 'Manage hosts' : 'Gérer les hosts'}</button>` : ''}<button class="btn primaire" data-fermer>${t('Fermer')}</button>`,
+    });
+    const hostDe = (el) => d.hosts.find((x) => x.hote === el.closest('[data-hote]').dataset.hote);
+    for (const el of $$('[data-voir]', f)) {
+      el.addEventListener('click', () => {
+        S.filtreHost = hostDe(el).hote;
+        S.filtre = 'tous';
+        f.fermer();
+        aller('comptes');
+      });
+    }
+    for (const el of $$('[data-deplacer]', f)) el.addEventListener('click', () => { const h = hostDe(el); f.fermer(); formDeplacerHost(h); });
+    const gerer = $('[data-gerer]', f);
+    if (gerer) gerer.addEventListener('click', () => { f.fermer(); S.onglet = 'hosts'; aller('serveur'); });
+  }
+
+  // Tous les comptes d'un host vers un autre (une adresse bloquée, par exemple).
+  function formDeplacerHost(h, apres) {
+    const en = langue === 'en';
+    const f = fenetre({
+      titre: `${en ? 'Move the accounts of' : 'Déplacer les comptes de'} ${esc(h.nom || h.hote)}`,
+      corps: `<form id="form-dh">
+        <p class="muet">${h.comptes} ${en ? 'account(s): their card and V2Ray links will use the new host. Send your customers their new payload or link.' : 'compte(s) : leur fiche et leurs liens V2Ray prendront le nouveau host. Envoyez à vos clients leur nouvelle payload ou leur nouveau lien.'}</p>
+        ${choixHost('', { libelle: en ? 'New host' : 'Nouveau host', aide: false })}
+        ${admin() ? `<label class="puce-choix"><input type="checkbox" name="revendeurs" checked>${en ? 'Resellers on this host too (their next accounts)' : 'Les revendeurs de ce host aussi (leurs prochains comptes)'}</label>` : ''}
+      </form>`,
+      pied: `<button class="btn" data-fermer>${t('Annuler')}</button><button class="btn primaire" data-ok>${en ? 'Move' : 'Déplacer'}</button>`,
+    });
+    brancherHost(f);
+    $('[data-ok]', f).addEventListener('click', async (e) => {
+      const rv = $('[name=revendeurs]', f);
+      const r = await essayer(() => api('hosts.deplacer', { de: h.hote, vers: lireHost(f), revendeurs: rv ? rv.checked : false }), e.currentTarget);
+      if (!r) return;
+      f.fermer();
+      toast(`${r.deplaces} ${en ? 'account(s) moved' : 'compte(s) déplacé(s)'}${r.revendeurs ? ` · ${r.revendeurs} ${en ? 'reseller(s)' : 'revendeur(s)'}` : ''}.`);
+      if (apres) apres(r);
+      else chargerComptes().catch(() => {});
+    });
+  }
+
   function formCompte(mode) {
     const test = mode === 'test';
     const defaut = S.profil.protocolesPermis.filter((x) => x === 'ssh' || x === 'v2ray');
@@ -629,16 +770,18 @@
         ${!test ? '<div class="raccourcis">' + [7, 15, 30, 60, 90].map((j) => `<button type="button" class="btn petit" data-jours="${j}">${j} ${langue === 'en' ? 'd' : 'j'}</button>`).join('') + '</div>' : ''}
         <div class="champ"><label>${t('Protocoles')}</label>${choixProtocoles(test ? S.profil.protocolesPermis : defaut)}</div>
         ${choixRevendeur(null)}
+        ${choixHost(S.profil.hostRevendeur)}
         <div class="champ"><label>${t('Note')}</label><input class="entree" name="note" maxlength="200" placeholder="${langue === 'en' ? 'Phone, customer name…' : 'Téléphone, nom du client…'}"></div>
       </form>`,
       pied: `<button class="btn" data-fermer>${t('Annuler')}</button><button class="btn primaire" data-creer>${I.plus}${t('Créer')}</button>`,
     });
     $('[data-generer]', f).addEventListener('click', () => { $('[name=motDePasse]', f).value = motDePasse(); });
     for (const b of $$('[data-jours]', f)) b.addEventListener('click', () => { $('[name=jours]', f).value = b.dataset.jours; });
+    brancherHost(f);
     const envoyer = async (e) => {
       if (e) e.preventDefault();
       const d = valeurs($('#form-compte', f));
-      const params = { ...d, nom: d.nom || undefined, motDePasse: d.motDePasse || undefined, appareils: Number(d.appareils), revendeur: d.revendeur ? Number(d.revendeur) : undefined };
+      const params = { ...d, nom: d.nom || undefined, motDePasse: d.motDePasse || undefined, appareils: Number(d.appareils), revendeur: d.revendeur ? Number(d.revendeur) : undefined, host: lireHost(f) };
       if (test) params.heures = Number(d.heures);
       else params.jours = Number(d.jours);
       const r = await essayer(() => api(test ? 'comptes.test' : 'comptes.creer', params), $('[data-creer]', f));
@@ -669,12 +812,14 @@
         <div class="champ"><label>${t('Même mot de passe pour tous (vide : un par compte)')}</label><input class="entree mono" name="motDePasse" maxlength="64"></div>
         <div class="champ"><label>${t('Protocoles')}</label>${choixProtocoles(defaut)}</div>
         ${choixRevendeur(null)}
+        ${choixHost(S.profil.hostRevendeur)}
       </form>`,
       pied: `<button class="btn" data-fermer>${t('Annuler')}</button><button class="btn primaire" data-creer>${t('Créer')}</button>`,
     });
+    brancherHost(f);
     $('[data-creer]', f).addEventListener('click', async () => {
       const d = valeurs($('#form-multi', f));
-      const r = await essayer(() => api('comptes.multiples', { ...d, nombre: Number(d.nombre), jours: Number(d.jours), appareils: Number(d.appareils), motDePasse: d.motDePasse || undefined, revendeur: d.revendeur ? Number(d.revendeur) : undefined }), $('[data-creer]', f));
+      const r = await essayer(() => api('comptes.multiples', { ...d, nombre: Number(d.nombre), jours: Number(d.jours), appareils: Number(d.appareils), motDePasse: d.motDePasse || undefined, revendeur: d.revendeur ? Number(d.revendeur) : undefined, host: lireHost(f) }), $('[data-creer]', f));
       if (!r) return;
       f.fermer();
       for (const e of r.erreurs) toast(e, 'av');
@@ -765,6 +910,7 @@
         <div class="raccourcis">${[1, 7, 15, 30, 60, 90].filter((j) => !dureeMax || j <= dureeMax).map((j) => `<button type="button" class="btn petit" data-fin="${j}">${j} ${langue === 'en' ? 'd' : 'j'}</button>`).join('')}</div>
         <div class="champ"><label>${t('Protocoles')}</label>${choixProtocoles(c.protocoles)}</div>
         ${choixRevendeur(c.revendeur ? c.revendeur.id : null)}
+        ${choixHost(c.host)}
         <div class="champ"><label>${t('Note')}</label><input class="entree" name="note" maxlength="200" value="${esc(c.note)}"></div>
         ${admin() && c.utilise ? `<div class="encart">${t('Data consommée')} : <b>${fmtOctets(c.utilise)}</b> · <a href="#" data-zero>${langue === 'en' ? 'reset to zero' : 'remettre à zéro'}</a></div>` : ''}
       </form>`,
@@ -772,6 +918,15 @@
     });
     $('[data-generer]', f).addEventListener('click', () => { $('[name=motDePasse]', f).value = motDePasse(); });
     for (const b of $$('[data-fin]', f)) b.addEventListener('click', () => { $('[name=finJours]', f).value = b.dataset.fin; });
+    // Ici, choisir un autre revendeur ne change pas le host : le compte garde le sien.
+    const choixH = $('[data-host-choix]', f);
+    if (choixH) {
+      choixH.addEventListener('change', () => {
+        const autre = $('[data-host-autre]', f);
+        autre.classList.toggle('cache', choixH.value !== '__autre');
+        if (choixH.value === '__autre') autre.focus();
+      });
+    }
     const zero = $('[data-zero]', f);
     if (zero) {
       zero.addEventListener('click', async (e) => {
@@ -781,7 +936,7 @@
     }
     $('[data-ok]', f).addEventListener('click', async () => {
       const d = valeurs($('#form-modif', f));
-      const p = { nom: c.nom, motDePasse: d.motDePasse || undefined, appareils: Number(d.appareils), quotaGo: d.quotaGo === '' ? 0 : Number(d.quotaGo), protocoles: d.protocoles, note: d.note };
+      const p = { nom: c.nom, motDePasse: d.motDePasse || undefined, appareils: Number(d.appareils), quotaGo: d.quotaGo === '' ? 0 : Number(d.quotaGo), protocoles: d.protocoles, note: d.note, host: lireHost(f) };
       // « Fin dans N jours » l'emporte ; sinon la date, seulement si elle a changé.
       if (d.finJours) p.finJours = Number(d.finJours);
       else if (d.expire && d.expire !== enDate(c.expire)) p.expire = new Date(d.expire).getTime();
@@ -816,10 +971,10 @@
 
   function exporterCsv() {
     const l = comptesFiltres();
-    const lignes = [['nom', 'mot_de_passe', 'etat', 'fin', 'appareils', 'en_ligne', 'data_utilisee_go', 'data_max_go', 'protocoles', 'revendeur', 'note']];
+    const lignes = [['nom', 'mot_de_passe', 'etat', 'fin', 'appareils', 'en_ligne', 'data_utilisee_go', 'data_max_go', 'protocoles', 'revendeur', 'host', 'note']];
     for (const c of l) {
       lignes.push([c.nom, c.motDePasse, c.etat, fmtDate(c.expire), c.appareils, c.enLigne, (c.utilise / GO).toFixed(3),
-        c.quotaOctets ? (c.quotaOctets / GO).toFixed(2) : '', c.protocoles.join(' '), c.revendeur ? c.revendeur.nom : '', c.note]);
+        c.quotaOctets ? (c.quotaOctets / GO).toFixed(2) : '', c.protocoles.join(' '), c.revendeur ? c.revendeur.nom : '', c.hostEffectif, c.note]);
     }
     const csv = lignes.map((r) => r.map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(';')).join('\r\n');
     telecharger(`corridor-comptes-${new Date().toISOString().slice(0, 10)}.csv`, `﻿${csv}`, 'text/csv');
@@ -902,6 +1057,7 @@
           ${limite(t('Appareils'), x.stats.appareilsEngages, x.limiteAppareils)}
           ${limite(langue === 'en' ? 'Data allotted' : 'Data répartie', x.stats.quotaEngage, x.quotaOctets, fmtOctets)}
           <div class="petit muet">${langue === 'en' ? 'Used by customers' : 'Consommée par ses clients'} : ${fmtOctets(x.stats.utilise)}</div>
+          ${x.host || !x.hostLibre ? `<div class="petit muet">🌐 ${esc(x.host || (langue === 'en' ? 'default host' : 'host par défaut'))}${x.hostLibre ? '' : ` · ${langue === 'en' ? 'imposed' : 'imposé'}`}</div>` : ''}
           <div class="puces">${x.protocoles.map((p) => `<span class="proto">${esc(p.toUpperCase())}</span>`).join('')}${x.tests ? `<span class="proto">${t('Tests').toUpperCase()}</span>` : ''}${x.creerRevendeurs ? `<span class="proto">${langue === 'en' ? 'SUB-RESELLERS' : 'SOUS-REVENDEURS'}</span>` : ''}</div>
           ${x.note ? `<div class="petit muet">${esc(x.note)}</div>` : ''}
         </div>
@@ -918,7 +1074,7 @@
     const nouveau = !x;
     // Un revendeur ne confie que ce qu'il a : ses protocoles, ses tests, son droit de créer des revendeurs.
     const moi = admin() ? null : S.profil.revendeur;
-    const v = x || { limiteComptes: moi ? 5 : 20, limiteAppareils: null, quotaOctets: null, protocoles: ['ssh', 'v2ray'], tests: moi ? moi.tests : true, dureeMaxJours: moi ? moi.dureeMaxJours : null, note: '', creerRevendeurs: !moi };
+    const v = x || { limiteComptes: moi ? 5 : 20, limiteAppareils: null, quotaOctets: null, protocoles: ['ssh', 'v2ray'], tests: moi ? moi.tests : true, dureeMaxJours: moi ? moi.dureeMaxJours : null, note: '', creerRevendeurs: !moi, host: moi ? moi.host : '', hostLibre: moi ? moi.hostLibre : true };
     const enDate = (ms) => (ms ? new Date(ms - new Date(ms).getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '');
     const noms = { ssh: 'SSH', v2ray: 'V2Ray', udp: 'UDP Custom', zivpn: 'ZiVPN' };
     const protocolesPermis = moi ? moi.protocoles : ['ssh', 'v2ray', 'udp', 'zivpn'];
@@ -944,13 +1100,18 @@
         <div class="champ"><label>${t('Protocoles')}</label><div class="puces">${protocolesPermis.map((p) => `<label class="puce-choix"><input type="checkbox" name="protocoles" data-liste value="${p}" ${v.protocoles.includes(p) ? 'checked' : ''}>${noms[p]}</label>`).join('')}
           ${!moi || moi.tests ? `<label class="puce-choix"><input type="checkbox" name="tests" ${v.tests ? 'checked' : ''}>${t('Peut créer des tests')}</label>` : ''}
           ${!moi || moi.creerRevendeurs ? `<label class="puce-choix"><input type="checkbox" name="creerRevendeurs" ${v.creerRevendeurs ? 'checked' : ''}>${t('Peut créer des sous-revendeurs')}</label>` : ''}</div></div>
+        ${choixHost(v.host, { libelle: langue === 'en' ? 'Host of their accounts' : 'Host de ses comptes', aide: false })}
+        ${!moi || moi.hostLibre ? `<div class="puces"><label class="puce-choix"><input type="checkbox" name="hostLibre" ${v.hostLibre ? 'checked' : ''}>${langue === 'en' ? 'Can choose another host (from the list or their own)' : 'Peut choisir un autre host (de la liste ou le sien)'}</label></div>` : ''}
         <div class="champ"><label>${t('Note')}</label><input class="entree" name="note" maxlength="300" value="${esc(v.note)}"></div>
       </form>`,
       pied: `<button class="btn" data-fermer>${t('Annuler')}</button><button class="btn primaire" data-ok>${nouveau ? t('Créer') : t('Enregistrer')}</button>`,
     });
+    brancherHost(f);
     $('[data-ok]', f).addEventListener('click', async () => {
       const d = valeurs($('#form-rev', f));
       const p = { ...d, limiteComptes: Number(d.limiteComptes), limiteAppareils: d.limiteAppareils ? Number(d.limiteAppareils) : null, quotaGo: d.quotaGo === '' ? 0 : Number(d.quotaGo), dureeMaxJours: d.dureeMaxJours ? Number(d.dureeMaxJours) : null };
+      const host = lireHost(f);
+      if (host !== undefined) p.host = host;
       if (!d.motDePasse) delete p.motDePasse;
       if (nouveau) p.jours = Number(d.jours || 0);
       else {
@@ -977,7 +1138,7 @@
   }
 
   // --- Serveur (réglages) ---------------------------------------------------
-  const ONGLETS = [['general', 'Général'], ['ports', 'Ports et réponse'], ['modules', 'Modules'], ['banniere', 'Bannière SSH'], ['alertes', 'Alertes'], ['telegram', 'Telegram'], ['securite', 'Sécurité'], ['maintenance', 'Maintenance']];
+  const ONGLETS = [['general', 'Général'], ['hosts', 'Hosts'], ['ports', 'Ports et réponse'], ['modules', 'Modules'], ['banniere', 'Bannière SSH'], ['alertes', 'Alertes'], ['telegram', 'Telegram'], ['securite', 'Sécurité'], ['maintenance', 'Maintenance']];
 
   function interrupteur(nom, titre, sous, coche, extra = '') {
     return `<div class="interrupteur"><div><b>${titre}</b><span>${sous}</span>${extra}</div><label class="bascule"><input type="checkbox" name="${nom}" ${coche ? 'checked' : ''}><i></i></label></div>`;
@@ -1035,10 +1196,7 @@
           <div class="champ"><label>${t('Nom de domaine')}</label><input class="entree" name="domaine" value="${esc(g.domaine)}" placeholder="vpn.mondomaine.com" autocapitalize="none"><span class="aide">${langue === 'en' ? 'empty: the VPS IP' : 'vide : l\'IP du VPS'}</span></div>
           <div class="champ"><label>IP</label><input class="entree mono" name="ip" value="${esc(g.ip)}"></div>
         </div>
-        <div class="champ"><label>${langue === 'en' ? 'CDN address (CloudFront, Cloudflare…)' : 'Adresse CDN (CloudFront, Cloudflare…)'}</label><input class="entree mono" name="cdn.hote" value="${esc((g.cdn && g.cdn.hote) || '')}" placeholder="d1234abcd.cloudfront.net" autocapitalize="none" spellcheck="false">
-          <span class="aide">${langue === 'en' ? 'Account cards also give the payload, HTTP Custom lines and V2Ray links through it. Empty: none.' : 'Les fiches donnent aussi la payload, les lignes HTTP Custom et les liens V2Ray qui passent par lui. Vide : aucun.'}</span></div>
-        <div class="champ"><label>${langue === 'en' ? 'Payload given to customers (CDN)' : 'Payload donnée aux clients (CDN)'}</label><textarea class="entree" name="cdn.payload" rows="4" spellcheck="false">${esc((g.cdn && g.cdn.payload) || '')}</textarea>
-          <span class="aide">${langue === 'en' ? '[cdn] becomes the CDN address above; [crlf], [host], [ua], [split]… are left for the customer\'s app. One line.' : '[cdn] devient l\'adresse CDN ci-dessus ; [crlf], [host], [ua], [split]… restent pour l\'application du client. Sur une seule ligne.'}</span></div>
+        <div class="encart petit">🌐 ${langue === 'en' ? 'The CDN (default host) and the other hosts are in the' : 'Le CDN (host par défaut) et les autres hosts sont dans l\'onglet'} <a href="#" data-onglet="hosts">Hosts</a>${langue === 'en' ? ' tab' : ''}.</div>
       </div></div>
       <div class="carte"><div class="carte-tete"><h3>${t('Certificat')}</h3><span class="badge ${cert.type === 'Let\'s Encrypt' ? 'b-actif' : 'b-quota'}">${esc(cert.type)}</span></div><div class="carte-corps">
         <p class="muet">${cert.domaine ? `${esc(cert.domaine)} · ` : ''}${cert.fin ? `${langue === 'en' ? 'valid until' : 'valable jusqu\'au'} ${fmtDate(cert.fin, false)}` : ''}</p>
@@ -1046,6 +1204,27 @@
         ${travail('certificat')}
         <p class="petit muet">${langue === 'en' ? 'Uses the domain above (it must point to this VPS, port 80 open). Renewed automatically. By continuing you accept the Let\'s Encrypt terms.' : 'Pour le nom de domaine ci-dessus (il doit pointer vers ce VPS, port 80 ouvert). Renouvelé tout seul. En continuant, vous acceptez les conditions de Let\'s Encrypt.'}</p>
         <button class="btn" data-action="certificat" type="button">${I.cadenas}${t('Obtenir un certificat Let\'s Encrypt')}</button>
+      </div></div>`;
+    } else if (S.onglet === 'hosts') {
+      const cdn = g.cdn || {};
+      const en = langue === 'en';
+      corps = `<div class="carte"><div class="carte-tete"><h3>${en ? 'Default host (CDN)' : 'Host par défaut (CDN)'}</h3></div><div class="carte-corps">
+        <p class="petit muet">${en ? 'Accounts without a host of their own use this one: their card gives the payload, HTTP Custom lines and V2Ray links through it. Empty: no CDN.' : 'Les comptes sans host à eux passent par celui-ci : leur fiche donne la payload, les lignes HTTP Custom et les liens V2Ray qui passent par lui. Vide : aucun CDN.'}</p>
+        <div class="champ"><label>${en ? 'CDN address (CloudFront, Cloudflare…)' : 'Adresse CDN (CloudFront, Cloudflare…)'}</label><input class="entree mono" name="cdn.hote" value="${esc(cdn.hote || '')}" placeholder="d1234abcd.cloudfront.net" autocapitalize="none" spellcheck="false">
+          <span class="aide">${en ? 'Host header of the payload and of the V2Ray links.' : 'En-tête Host de la payload et des liens V2Ray.'}</span></div>
+        <div class="grille-2">
+          <div class="champ"><label>${en ? 'Connection address' : 'Adresse de connexion'}</label><input class="entree mono" name="cdn.connexion" value="${esc(cdn.connexion || '')}" placeholder="${en ? 'empty: the CDN address' : 'vide : l\'adresse CDN'}" autocapitalize="none" spellcheck="false">
+            <span class="aide">${en ? 'Where the app connects (domain or IP), for every host that has none of its own.' : 'Où l\'application se connecte (domaine ou IP), pour tous les hosts qui n\'en ont pas à eux.'}</span></div>
+          <div class="champ"><label>SNI</label><input class="entree mono" name="cdn.sni" value="${esc(cdn.sni || '')}" placeholder="${en ? 'empty: the CDN address' : 'vide : l\'adresse CDN'}" autocapitalize="none" spellcheck="false">
+            <span class="aide">${en ? 'Name sent in TLS (port 443), for every host that has none of its own.' : 'Nom annoncé en TLS (port 443), pour tous les hosts qui n\'en ont pas à eux.'}</span></div>
+        </div>
+        ${choixTypeHost('cdn.type', cdn.type)}
+        <div class="champ"><label>${en ? 'Payload given to customers (CDN)' : 'Payload donnée aux clients (CDN)'}</label><textarea class="entree" name="cdn.payload" rows="4" spellcheck="false">${esc(cdn.payload || '')}</textarea>
+          <span class="aide">${en ? '[cdn] becomes the host of the account; [crlf], [host], [ua], [split]… are left for the customer\'s app. One line.' : '[cdn] devient le host du compte ; [crlf], [host], [ua], [split]… restent pour l\'application du client. Sur une seule ligne.'}</span></div>
+      </div></div>
+      <div class="carte"><div class="carte-tete"><h3>${en ? 'Other hosts' : 'Autres hosts'}</h3><button class="btn petit primaire" type="button" data-action="host-nouveau">${I.plus}${en ? 'Add a host' : 'Ajouter un host'}</button></div><div class="carte-corps">
+        <p class="petit muet">${en ? 'Each account, and each reseller, can have its own host: another CDN distribution, to spread the customers or replace an address that no longer works. Changing the address of a host takes its accounts with it. Saved at once.' : 'Chaque compte, et chaque revendeur, peut avoir son host : une autre distribution CDN, pour répartir les clients ou remplacer une adresse qui ne passe plus. Changer l\'adresse d\'un host y emmène ses comptes. Enregistré tout de suite.'}</p>
+        <div id="liste-hosts"><span class="chargement"></span></div>
       </div></div>`;
     } else if (S.onglet === 'ports') {
       corps = `<div class="carte"><div class="carte-corps">
@@ -1182,6 +1361,7 @@
     }
     $('#form-reglages').addEventListener('submit', (e) => { e.preventDefault(); enregistrerReglages(e.submitter); });
     if (S.onglet === 'maintenance') { dessinerAdmins(); dessinerServices(); }
+    if (S.onglet === 'hosts') dessinerHostsServeur();
     if (S.onglet === 'securite') dessinerRobots();
     if (Object.values(d.travaux).some((w) => w.etat === 'en cours')) {
       S.minuteries.push(setTimeout(async () => {
@@ -1218,6 +1398,87 @@
     S.reglages.reglages = r.reglages;
     S.profil = await api('profil');
     dessinerServeur();
+  }
+
+  // Les hosts du serveur, leurs comptes et leurs revendeurs (onglet Hosts).
+  async function dessinerHostsServeur(donnees) {
+    const z = $('#liste-hosts');
+    if (!z) return;
+    const d = donnees || await api('hosts.liste').catch((e) => { z.textContent = e.message; return null; });
+    if (!d) return;
+    S.hostsServeur = d.hosts;
+    const en = langue === 'en';
+    if (!d.hosts.length) {
+      z.innerHTML = `<p class="muet">${en ? 'No host yet.' : 'Aucun host pour le moment.'}</p>`;
+      return;
+    }
+    z.innerHTML = `<div class="hosts-liste">${d.hosts.map((h) => `<div class="host-ligne" data-hote="${esc(h.hote)}">
+      <div class="host-nom"><b>${esc(h.nom || h.hote)}</b>${h.nom ? `<span class="petit muet mono">${esc(h.hote)}</span>` : ''}
+        <span>${h.defaut ? `<span class="badge b-actif">${en ? 'default' : 'par défaut'}</span>` : ''}${h.propre ? `<span class="badge b-neutre" title="${en ? 'Typed for an account, not in the list' : 'Tapé pour un compte, pas dans la liste'}">${en ? 'own host' : 'propre host'}</span>` : ''}${badgeType(h)}</span>
+        ${h.connexion || h.sni ? `<span class="petit muet mono">${[h.connexion ? `→ ${esc(h.connexion)}` : '', h.sni ? `SNI ${esc(h.sni)}` : ''].filter(Boolean).join(' · ')}</span>` : ''}</div>
+      <div class="host-chiffres"><b>${h.comptes}</b> <span class="petit muet">${en ? 'account(s)' : 'compte(s)'} · ${h.enLigne} ${t('En ligne').toLowerCase()}${h.revendeurs ? ` · ${h.revendeurs} ${en ? 'reseller(s)' : 'revendeur(s)'}` : ''}</span></div>
+      <div class="actions-ligne">
+        ${h.comptes ? `<button class="btn petit fantome" type="button" data-action="host-deplacer" title="${en ? 'Move its accounts' : 'Déplacer ses comptes'}">${en ? 'Move…' : 'Déplacer…'}</button>` : ''}
+        ${h.defaut ? '' : (h.propre
+    ? `<button class="btn petit" type="button" data-action="host-ajouter">${I.plus}${en ? 'Add to the list' : 'Ajouter à la liste'}</button>`
+    : `<button class="btn icone petit fantome" type="button" data-action="host-modifier" title="${t('Modifier')}">${I.stylo}</button>
+          <button class="btn icone petit fantome" type="button" data-action="host-supprimer" title="${en ? 'Remove' : 'Retirer'}">${I.poubelle}</button>`)}
+      </div></div>`).join('')}</div>
+      ${d.sansHost ? `<p class="petit muet">${d.sansHost} ${en ? 'account(s) without CDN.' : 'compte(s) sans CDN.'}</p>` : ''}`;
+  }
+
+  // Après un changement de host : réglages, profil (choix des formulaires) et liste.
+  async function apresHosts(r) {
+    if (r.reglages && S.reglages) S.reglages.reglages = r.reglages;
+    S.profil = await api('profil').catch(() => S.profil);
+    if (S.page === 'serveur' && S.onglet === 'hosts') dessinerHostsServeur(r.hosts ? r : null);
+  }
+
+  // Type d'un host : CDN (SSH par payload et V2Ray) ou relais WebSocket
+  // (Cloud Run…), qui ne fait passer que le V2Ray, en TLS sur 443.
+  function choixTypeHost(nom, actuel) {
+    const en = langue === 'en';
+    return `<div class="champ"><label>${en ? 'Type' : 'Type'}</label><select class="entree" name="${nom}">
+        <option value="cdn" ${actuel !== 'relais' ? 'selected' : ''}>${en ? 'CDN (CloudFront…): SSH payload and V2Ray' : 'CDN (CloudFront…) : payload SSH et V2Ray'}</option>
+        <option value="relais" ${actuel === 'relais' ? 'selected' : ''}>${en ? 'WebSocket relay (Cloud Run…): V2Ray only' : 'Relais WebSocket (Cloud Run…) : V2Ray seulement'}</option>
+      </select><span class="aide">${en ? 'A relay only carries V2Ray, in TLS on 443: its cards give no SSH payload. It must target this VPS in plain ws:// on port 80 (IP:80).' : 'Un relais ne fait passer que le V2Ray, en TLS sur 443 : ses fiches ne donnent pas de payload SSH. Il doit viser ce VPS en ws:// clair sur le port 80 (IP:80).'}</span></div>`;
+  }
+
+  const badgeType = (h) => (h.type === 'relais' ? `<span class="badge b-neutre">${langue === 'en' ? 'relay' : 'relais'}</span>` : '');
+
+  // Ajouter (h vide, ou un propre host à mettre dans la liste) ou modifier un host.
+  function formHost(h, { ajout = false } = {}) {
+    const en = langue === 'en';
+    const nouveau = !h || ajout;
+    const v = h || {};
+    const cdn = (S.reglages && S.reglages.reglages.cdn) || {};
+    const heritage = (x, y) => (x ? `${en ? 'empty' : 'vide'} : ${esc(x)}` : (en ? `empty: ${y}` : `vide : ${y}`));
+    const f = fenetre({
+      titre: nouveau ? (en ? 'New host' : 'Nouveau host') : `${t('Modifier')} · ${esc(v.nom || v.hote)}`,
+      corps: `<form id="form-host">
+        <div class="grille-2">
+          <div class="champ"><label>${en ? 'Host address' : 'Adresse du host'}</label><input class="entree mono" name="hote" value="${esc(v.hote || '')}" placeholder="d1234abcd.cloudfront.net" autocapitalize="none" spellcheck="false" maxlength="253">
+            <span class="aide">${en ? 'Host header of the payload and of the V2Ray links.' : 'En-tête Host de la payload et des liens V2Ray.'}</span></div>
+          <div class="champ"><label>${en ? 'Name (optional)' : 'Nom (facultatif)'}</label><input class="entree" name="nom" value="${esc(v.nom || '')}" maxlength="40" placeholder="${en ? 'Group B, Orange…' : 'Groupe B, Orange…'}"></div>
+        </div>
+        <div class="grille-2">
+          <div class="champ"><label>${en ? 'Connection address' : 'Adresse de connexion'}</label><input class="entree mono" name="connexion" value="${esc(v.connexion || '')}" placeholder="${heritage(cdn.connexion, en ? 'the host address' : 'l\'adresse du host')}" autocapitalize="none" spellcheck="false"></div>
+          <div class="champ"><label>SNI</label><input class="entree mono" name="sni" value="${esc(v.sni || '')}" placeholder="${heritage(cdn.sni, en ? 'the host address' : 'l\'adresse du host')}" autocapitalize="none" spellcheck="false"></div>
+        </div>
+        ${choixTypeHost('type', v.type || cdn.type)}
+        <div class="champ"><label>Payload</label><textarea class="entree" name="payload" rows="3" spellcheck="false" placeholder="${en ? 'empty: the payload of the default host' : 'vide : la payload du host par défaut'}">${esc(v.payload || '')}</textarea></div>
+        ${!nouveau && v.comptes ? `<div class="encart petit">${en ? `If you change the address, its ${v.comptes} account(s) move to the new one.` : `Si vous changez l'adresse, ses ${v.comptes} compte(s) passent sur la nouvelle.`}</div>` : ''}
+      </form>`,
+      pied: `<button class="btn" data-fermer>${t('Annuler')}</button><button class="btn primaire" data-ok>${nouveau ? (en ? 'Add' : 'Ajouter') : t('Enregistrer')}</button>`,
+    });
+    $('[data-ok]', f).addEventListener('click', async (e) => {
+      const d = valeurs($('#form-host', f));
+      const r = await essayer(() => api('hosts.enregistrer', { ...d, ancien: nouveau ? undefined : v.hote }), e.currentTarget);
+      if (!r) return;
+      f.fermer();
+      toast(r.deplaces ? `${r.deplaces} ${en ? 'account(s) moved to the new address.' : 'compte(s) passé(s) sur la nouvelle adresse.'}` : t('Réglages enregistrés.'));
+      apresHosts(r);
+    });
   }
 
   async function dessinerAdmins() {
@@ -1284,7 +1545,7 @@
           <p class="petit muet">${langue === 'en' ? 'Create your customers and trials from Telegram, with the same limits as here.' : 'Créez vos clients et vos tests depuis Telegram, avec les mêmes limites qu’ici.'}</p>
           <p class="petit">${langue === 'en' ? 'Send to' : 'Envoyez à'} <b>${esc(S.profil.telegram.robot || (langue === 'en' ? 'the bot' : 'le robot'))}</b> :</p>
           <div class="kv"><span>${langue === 'en' ? 'Link' : 'Liaison'}</span><code>/lier ${esc(S.profil.telegram.code)}</code><button class="btn petit" type="button" data-copie-lier="/lier ${esc(S.profil.telegram.code)}">${I.copie}</button></div>
-          <p class="petit muet">/client nom motdepasse jours [appareils] [Go] · /test heures · /prolonger nom jours · /supprimer nom · /fiche nom · /liste · /quota</p>
+          <p class="petit muet">/client nom motdepasse jours [appareils] [Go] [host] · /test heures · /prolonger nom jours · /host nom adresse · /hosts · /supprimer nom · /fiche nom · /liste · /quota</p>
         </div></div>` : ''}
       </div>`;
     $('#form-mdp').addEventListener('submit', async (e) => {
@@ -1357,6 +1618,25 @@
       return null;
     },
     'tous-revendeurs'() { S.filtreRevendeur = null; aller('comptes'); },
+    'tous-hosts'() { S.filtreHost = null; aller('comptes'); },
+    hosts() { fenetreHosts(); },
+    'host-nouveau'() { formHost(null); },
+    'host-modifier'(el) { formHost(S.hostsServeur.find((h) => h.hote === el.closest('[data-hote]').dataset.hote)); },
+    'host-ajouter'(el) { formHost(S.hostsServeur.find((h) => h.hote === el.closest('[data-hote]').dataset.hote), { ajout: true }); },
+    'host-deplacer'(el) {
+      const h = S.hostsServeur.find((x) => x.hote === el.closest('[data-hote]').dataset.hote);
+      formDeplacerHost(h, (r) => apresHosts(r));
+    },
+    async 'host-supprimer'(el) {
+      const h = S.hostsServeur.find((x) => x.hote === el.closest('[data-hote]').dataset.hote);
+      const en = langue === 'en';
+      const defaut = (S.profil && S.profil.hostDefaut) || (en ? 'no CDN' : 'aucun CDN');
+      if (!await confirmer(en ? `Remove ${esc(h.hote)} from the list? Its ${h.comptes} account(s) move to the default host (${esc(defaut)}).` : `Retirer ${esc(h.hote)} de la liste ? Ses ${h.comptes} compte(s) passent sur le host par défaut (${esc(defaut)}).`, { bouton: en ? 'Remove' : 'Retirer' })) return;
+      const r = await essayer(() => api('hosts.supprimer', { hote: h.hote }));
+      if (!r) return;
+      toast(`${r.deplaces} ${en ? 'account(s) on the default host.' : 'compte(s) sur le host par défaut.'}`);
+      apresHosts(r);
+    },
     'nouveau-revendeur'() { formRevendeur(null); },
     'rev-modifier'(el) { formRevendeur(revendeurDe(el)); },
     'rev-comptes'(el) { S.filtreRevendeur = revendeurDe(el).id; S.filtre = 'tous'; aller('comptes'); },
@@ -1454,12 +1734,13 @@
     }
     const page = e.target.closest('[data-page]');
     if (page) {
-      if (page.dataset.page === 'comptes') S.filtreRevendeur = null;
+      if (page.dataset.page === 'comptes') { S.filtreRevendeur = null; S.filtreHost = null; }
       aller(page.dataset.page);
       return;
     }
     const onglet = e.target.closest('[data-onglet]');
     if (onglet) {
+      e.preventDefault(); // un lien vers un onglet ne change pas l'adresse de la page
       S.onglet = onglet.dataset.onglet;
       dessinerServeur();
       return;

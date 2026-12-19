@@ -5,9 +5,50 @@
 const { formatOctets, dateFr, resteLisible, PORTS_INTERNES } = require('./commun');
 const xray = require('./xray');
 const { PLAGE_ZIVPN } = require('./reseau');
+const { PAYLOAD_CDN } = require('./base');
 
 function hoteClient(reglages) {
   return reglages.domaine || reglages.ip || '0.0.0.0';
+}
+
+// Les hosts du serveur : le host par défaut (le CDN), puis ceux de la liste.
+function hostsServeur(reglages) {
+  const cdn = reglages.cdn || {};
+  const l = [];
+  if (cdn.hote) l.push({ ...cdn, nom: '', defaut: true });
+  for (const h of reglages.hosts || []) {
+    if (h && h.hote && h.hote !== cdn.hote) l.push({ ...h, nom: h.nom || '', defaut: false });
+  }
+  return l;
+}
+
+// Adresse du host d'un compte (vide : aucun CDN).
+function adresseHostDu(c, reglages) {
+  return c.host || (reglages.cdn && reglages.cdn.hote) || '';
+}
+
+// Le host d'un compte, prêt pour sa fiche, ou null (aucun CDN). Un host qui
+// n'est pas dans la liste du serveur est le « propre host » du compte. Les
+// champs vides prennent ceux du host par défaut, puis l'adresse du host :
+// l'en-tête Host change d'un compte à l'autre, l'adresse de connexion et le
+// SNI peuvent rester ceux du serveur.
+function hostDuCompte(c, reglages) {
+  const voulu = adresseHostDu(c, reglages);
+  if (!voulu) return null;
+  const cdn = reglages.cdn || {};
+  const connu = hostsServeur(reglages).find((x) => x.hote === voulu);
+  const h = connu || { hote: voulu, nom: '' };
+  return {
+    hote: h.hote,
+    nom: h.nom || '',
+    defaut: !!(connu && connu.defaut),
+    propre: !connu,
+    // Un propre host est du même type que le host par défaut.
+    type: (connu ? h.type : cdn.type) === 'relais' ? 'relais' : 'cdn',
+    connexion: h.connexion || cdn.connexion || h.hote,
+    sni: h.sni || cdn.sni || h.hote,
+    payload: h.payload || cdn.payload || PAYLOAD_CDN,
+  };
 }
 
 // Page publique où le client voit sa consommation (sans se connecter).
@@ -67,24 +108,29 @@ function construire(c, reglages, maintenant = Date.now()) {
       ],
     });
   }
-  // Par le CDN (CloudFront…) : payload WebSocket complète, avec User-Agent
-  // (le pare-feu d'AWS refuse une requête sans lui).
-  const cdn = reglages.cdn && reglages.cdn.hote;
-  if (cdn && c.protocoles.includes('ssh')) {
-    sections.push({
-      titre: `CDN (${cdn})`,
-      lignes: [
-        ['Serveur SSL', `${cdn}:443 (SNI ${cdn})`],
-        ['Serveur', `${cdn}:80`],
-        ['HTTP Custom (SSL)', `${cdn}:443@${c.nom}:${c.motDePasse}`],
-        ['HTTP Custom (WS)', `${cdn}:80@${c.nom}:${c.motDePasse}`],
-        ['Payload', (reglages.cdn.payload || '').split('[cdn]').join(cdn)],
-      ],
-    });
+  // Par le host du compte (un CDN : CloudFront…) : payload WebSocket
+  // complète, avec User-Agent (le pare-feu d'AWS refuse une requête sans lui).
+  const h = hostDuCompte(c, reglages);
+  // Un relais WebSocket ne fait passer que le V2Ray : pas de payload SSH.
+  if (h && h.type !== 'relais' && c.protocoles.includes('ssh')) {
+    const lignes = [];
+    if (h.connexion !== h.hote) lignes.push(['Host', h.hote]);
+    lignes.push(
+      ['Serveur SSL', `${h.connexion}:443 (SNI ${h.sni})`],
+      ['Serveur', `${h.connexion}:80`],
+      ['HTTP Custom (SSL)', `${h.connexion}:443@${c.nom}:${c.motDePasse}`],
+      ['HTTP Custom (WS)', `${h.connexion}:80@${c.nom}:${c.motDePasse}`],
+      ['Payload', h.payload.split('[cdn]').join(h.hote)],
+    );
+    sections.push({ titre: h.nom ? `CDN · ${h.nom} (${h.hote})` : `CDN (${h.hote})`, lignes });
   }
   const v2ray = c.protocoles.includes('v2ray') && m.v2ray;
   const liens = v2ray ? xray.liens(c, hote, reglages) : [];
-  if (v2ray && cdn) liens.push(...xray.liens(c, cdn, reglages, { cdn: true }));
+  if (v2ray && h) {
+    liens.push(...xray.liens(c, h.hote, reglages, {
+      cdn: true, connexion: h.connexion, sni: h.sni, relais: h.type === 'relais',
+    }));
+  }
 
   const trait = '━━━━━━━━━━━━━━━━━━━━';
   const t = [trait, `   🚀 ${reglages.marque.nom}`, trait];
@@ -110,4 +156,6 @@ function emoji(libelle) {
   }[libelle] || '▫️';
 }
 
-module.exports = { construire, hoteClient, lienSuivi };
+module.exports = {
+  construire, hoteClient, lienSuivi, hostsServeur, hostDuCompte, adresseHostDu,
+};
