@@ -264,7 +264,10 @@ if [[ "$(cat "$CONF/badvpn.commit" 2>/dev/null)" != "$BADVPN_COMMIT" || ! -x /us
   git clone --quiet https://github.com/ambrop72/badvpn.git "$SRC/badvpn"
   git -C "$SRC/badvpn" checkout --quiet "$BADVPN_COMMIT"
   [[ "$(git -C "$SRC/badvpn" rev-parse HEAD)" == "$BADVPN_COMMIT" ]] || refus "badvpn : ce n'est pas le commit attendu."
-  cmake -S "$SRC/badvpn" -B "$SRC/build" -DBUILD_NOTHING_BY_DEFAULT=1 -DBUILD_UDPGW=1 >/dev/null
+  # badvpn déclare cmake_minimum_required(VERSION 2.8), que CMake 4 refuse
+  # (systèmes récents) ; les anciens CMake ignorent cette variable.
+  cmake -S "$SRC/badvpn" -B "$SRC/build" -DBUILD_NOTHING_BY_DEFAULT=1 -DBUILD_UDPGW=1 \
+    -DCMAKE_POLICY_VERSION_MINIMUM=3.5 --no-warn-unused-cli -Wno-deprecated >/dev/null
   make -C "$SRC/build" -j"$(nproc)" >/dev/null
   install -m 755 "$SRC/build/udpgw/badvpn-udpgw" /usr/local/bin/badvpn-udpgw
   echo "$BADVPN_COMMIT" >"$CONF/badvpn.commit"
