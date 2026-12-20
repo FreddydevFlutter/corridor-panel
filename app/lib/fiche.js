@@ -57,7 +57,8 @@ function lienSuivi(c, reglages) {
   return `https://${hoteClient(reglages)}:${reglages.ports.panel}/c/${c.lien}`;
 }
 
-// Rend { texte, sections: [{ titre, lignes: [[libellé, valeur]] }], liens }.
+// Rend { texte, sections: [{ titre, lignes: [[libellé, valeur]] }], liens,
+// suivi, configMux } (configMux : JSON d'un client Xray avec le Mux, ou '').
 function construire(c, reglages, maintenant = Date.now()) {
   const hote = hoteClient(reglages);
   const ip = reglages.ip || hote;
@@ -126,11 +127,13 @@ function construire(c, reglages, maintenant = Date.now()) {
   }
   const v2ray = c.protocoles.includes('v2ray') && m.v2ray;
   const liens = v2ray ? xray.liens(c, hote, reglages) : [];
-  if (v2ray && h) {
-    liens.push(...xray.liens(c, h.hote, reglages, {
-      cdn: true, connexion: h.connexion, sni: h.sni, relais: h.type === 'relais',
-    }));
-  }
+  const parHost = h ? { cdn: true, connexion: h.connexion, sni: h.sni, relais: h.type === 'relais' } : null;
+  if (v2ray && h) liens.push(...xray.liens(c, h.hote, reglages, parHost));
+  // Configuration complète avec le Mux : par le host du compte (relais ou
+  // CDN) s'il en a un, sinon en direct. Seulement dans le panel : elle porte
+  // l'identifiant V2Ray, comme les liens.
+  let configMux = '';
+  if (v2ray) configMux = h ? xray.configMux(c, h.hote, reglages, parHost) : xray.configMux(c, hote, reglages);
 
   const trait = '━━━━━━━━━━━━━━━━━━━━';
   const t = [trait, `   🚀 ${reglages.marque.nom}`, trait];
@@ -141,13 +144,16 @@ function construire(c, reglages, maintenant = Date.now()) {
   if (liens.length) {
     t.push('━━━ V2Ray ━━━');
     for (const l of liens) t.push(`🔗 ${l.type}${l.cdn ? ' CDN' : ''} ${l.tls ? 'TLS' : 'sans TLS'} ${l.port} :`, l.url);
+    t.push(`⚡ Mux : activez-le dans votre application V2Ray (concurrence ${xray.MUX.concurrency}), les pages s'ouvrent plus vite.`);
   }
   const suivi = lienSuivi(c, reglages);
   if (suivi) t.push('━━━ Suivi ━━━', '📊 Votre data et votre date de fin :', suivi);
   t.push(trait);
   if (reglages.marque.message) t.push(reglages.marque.message);
   if (reglages.marque.contact) t.push(`📞 ${reglages.marque.contact}`);
-  return { texte: t.join('\n'), sections, liens, suivi };
+  return {
+    texte: t.join('\n'), sections, liens, suivi, configMux,
+  };
 }
 
 function emoji(libelle) {

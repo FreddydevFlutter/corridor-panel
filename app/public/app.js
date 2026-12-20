@@ -840,6 +840,12 @@
     const sections = fiche.sections.map((s) => `<div class="fiche-section"><h4>${esc(s.titre)}</h4>
       ${s.lignes.map(([a, b]) => `<div class="kv"><span>${esc(a)}</span><code>${esc(b)}</code><button class="btn icone petit fantome" data-copie="${esc(b)}" title="Copier">${I.copie}</button></div>`).join('')}</div>`).join('');
     const liens = fiche.liens.length ? `<div class="fiche-section"><h4>${t('Liens V2Ray')}</h4>${fiche.liens.map((l) => `<div class="lien-v2ray"><div><b>${esc(l.type)}${l.cdn ? ' · CDN' : ''} · ${l.tls ? 'TLS' : (langue === 'en' ? 'no TLS' : 'sans TLS')} · ${l.port}</b><code>${esc(l.url)}</code></div><button class="btn petit" data-copie="${esc(l.url)}">${I.copie}</button></div>`).join('')}</div>` : '';
+    // Configuration complète avec le Mux (les liens ne peuvent pas le porter).
+    const mux = fiche.configMux ? `<div class="fiche-section"><h4>${langue === 'en' ? 'Full V2Ray config (Mux)' : 'Configuration V2Ray complète (Mux)'}</h4>
+      <p class="petit muet">${langue === 'en'
+    ? 'Several connections of the app share one WebSocket: pages open faster, and a relay holds many more customers. In v2rayNG: ⋮ › Import custom config from clipboard. With a link instead, turn Mux on in the app settings (concurrency 8).'
+    : 'Plusieurs connexions de l\'application passent dans un seul WebSocket : les pages s\'ouvrent plus vite, et un relais tient bien plus de clients. Dans v2rayNG : ⋮ › Importer une config personnalisée depuis le presse-papiers. Avec un lien, activer plutôt le Mux dans les réglages de l\'application (concurrence 8).'}</p>
+      <div class="lien-v2ray"><div><b>VLESS · Mux</b><details><summary class="petit muet">${langue === 'en' ? 'Show the JSON' : 'Voir le JSON'}</summary><pre class="fiche">${esc(fiche.configMux)}</pre></details></div><button class="btn petit" data-copie="${esc(fiche.configMux)}">${I.copie}</button></div></div>` : '';
     const suivi = fiche.suivi ? `<div class="fiche-section"><h4>${langue === 'en' ? 'Customer tracking link' : 'Lien de suivi du client'}</h4>
       <p class="petit muet">${langue === 'en' ? 'Your customer opens it without logging in: status, end date, data used and left, devices.' : 'Le client l\'ouvre sans se connecter : état, date de fin, data utilisée et restante, appareils.'}</p>
       <div class="lien-v2ray"><div><b>📊 ${langue === 'en' ? 'Tracking' : 'Suivi'}</b><code>${esc(fiche.suivi)}</code></div>
@@ -852,7 +858,7 @@
     const f = fenetre({
       titre: `${t('Fiche')} · ${esc(compte.nom)}`,
       large: true,
-      corps: `<div class="fiche-sections">${sections}${liens}${suivi}${historique}</div>
+      corps: `<div class="fiche-sections">${sections}${liens}${mux}${suivi}${historique}</div>
         <details><summary class="petit muet">${t('Texte complet')}</summary><pre class="fiche">${esc(fiche.texte)}</pre></details>`,
       pied: `<a class="btn" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(fiche.texte)}">${I.whatsapp}WhatsApp</a>
         <a class="btn" target="_blank" rel="noopener" href="https://t.me/share/url?url=${encodeURIComponent(' ')}&text=${encodeURIComponent(fiche.texte)}">${I.telegram}Telegram</a>

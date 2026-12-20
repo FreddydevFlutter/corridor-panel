@@ -223,19 +223,29 @@ function consommation() {
 // options.connexion : adresse où l'application se connecte, et options.sni :
 // nom annoncé en TLS (les deux, par défaut : hote, qui reste l'en-tête Host).
 // options.relais : un relais WebSocket (Cloud Run…), TLS sur 443 seulement.
-function liens(c, hote, reglages, options = {}) {
+function parametres(hote, reglages, options = {}) {
   const cdn = !!options.cdn;
-  const adresse = options.connexion || hote;
-  const sni = options.sni || hote;
-  const portTls = cdn ? 443 : reglages.ports.tls[0];
-  const portHttp = cdn ? 80 : reglages.ports.http[0];
   const relais = cdn && !!options.relais;
-  const etiquette = cdn ? (relais ? 'RELAIS ' : 'CDN ') : '';
+  return {
+    cdn,
+    relais,
+    adresse: options.connexion || hote,
+    sni: options.sni || hote,
+    portTls: cdn ? 443 : reglages.ports.tls[0],
+    portHttp: cdn ? 80 : reglages.ports.http[0],
+    etiquette: cdn ? (relais ? 'RELAIS ' : 'CDN ') : '',
+    // Par un relais, le début de la connexion part avec la demande WebSocket
+    // (early data, ?ed=2048) : un aller-retour de moins à chaque connexion.
+    // Le proxy et Xray ignorent ce paramètre pour reconnaître le chemin.
+    chemin: (tag) => (relais ? `${reglages.v2ray[tag]}?ed=2048` : reglages.v2ray[tag]),
+  };
+}
+
+function liens(c, hote, reglages, options = {}) {
+  const {
+    cdn, relais, adresse, sni, portTls, portHttp, etiquette, chemin,
+  } = parametres(hote, reglages, options);
   const nom = (suffixe) => encodeURIComponent(`${reglages.marque.nom} ${c.nom} ${etiquette}${suffixe}`);
-  // Par un relais, le début de la connexion part avec la demande WebSocket
-  // (early data, ?ed=2048) : un aller-retour de moins à chaque connexion.
-  // Le proxy et Xray ignorent ce paramètre pour reconnaître le chemin.
-  const chemin = (tag) => (relais ? `${reglages.v2ray[tag]}?ed=2048` : reglages.v2ray[tag]);
   const r = [];
   const variantes = [];
   if (portTls) variantes.push({ port: portTls, tls: true });
@@ -261,4 +271,62 @@ function liens(c, hote, reglages, options = {}) {
   return r;
 }
 
-module.exports = { configuration, synchroniser, consommation, liens, ENTREES, emailXray, nomDepuisEmail };
+// Mux de Xray : plusieurs connexions de l'application passent dans un même
+// WebSocket. Les pages s'ouvrent plus vite (pas de nouvelle poignée de main
+// par connexion, ce qui compte par un relais ou un CDN lointain), et un relais
+// limité en connexions simultanées tient bien plus de clients. UDP/443 (QUIC)
+// refusé : les applications repassent en TCP, plus efficace dans un tunnel.
+// Côté serveur, Xray accepte le Mux sans réglage.
+const MUX = { enabled: true, concurrency: 8, xudpConcurrency: 16, xudpProxyUDP443: 'reject' };
+
+// Configuration complète d'un client Xray, avec le Mux (les liens vless://
+// n'ont pas de champ standard pour lui) : dans v2rayNG, « Importer une config
+// personnalisée depuis le presse-papiers ». Même chemin, mêmes adresse, SNI
+// et Host que le lien VLESS TLS. Rend une chaîne JSON, ou '' sans port TLS :
+// Xray refuse le VLESS sans TLS vers une adresse publique.
+function configMux(c, hote, reglages, options = {}) {
+  const {
+    adresse, sni, portTls, etiquette, chemin,
+  } = parametres(hote, reglages, options);
+  if (!portTls) return '';
+  const flux = {
+    network: 'ws',
+    security: 'tls',
+    // « host » pour les Xray récents, l'en-tête pour les anciens.
+    wsSettings: { path: chemin('vless'), host: hote, headers: { Host: hote } },
+    tlsSettings: { serverName: sni, allowInsecure: false },
+  };
+  const port = portTls;
+  const config = {
+    remarks: `${reglages.marque.nom} ${c.nom} ${etiquette}VLESS MUX`,
+    log: { loglevel: 'warning' },
+    // Ports locaux par défaut de v2rayNG (10808 en SOCKS, 10809 en HTTP).
+    inbounds: [
+      {
+        tag: 'socks',
+        listen: '127.0.0.1',
+        port: 10808,
+        protocol: 'socks',
+        settings: { auth: 'noauth', udp: true },
+        sniffing: { enabled: true, destOverride: ['http', 'tls'] },
+      },
+      { tag: 'http', listen: '127.0.0.1', port: 10809, protocol: 'http', settings: {} },
+    ],
+    outbounds: [
+      {
+        tag: 'proxy',
+        protocol: 'vless',
+        settings: { vnext: [{ address: adresse, port, users: [{ id: c.uuid, encryption: 'none', level: 0 }] }] },
+        streamSettings: flux,
+        mux: MUX,
+      },
+      { tag: 'direct', protocol: 'freedom', settings: {} },
+      { tag: 'bloque', protocol: 'blackhole', settings: {} },
+    ],
+  };
+  return JSON.stringify(config, null, 2);
+}
+
+module.exports = {
+  configuration, synchroniser, consommation, liens, configMux, MUX, ENTREES, emailXray, nomDepuisEmail,
+};
