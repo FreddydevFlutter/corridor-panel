@@ -37,9 +37,10 @@ const { Telegram } = require('./telegram');
 const { Historique, fuseauValide } = require('./historique');
 
 const TOUR = 20000;
-// V2Ray : un compte est en ligne si son trafic a bougé depuis 2 minutes.
-// Xray ne peut pas compter les connexions une à une : elles lui arrivent
-// toutes du proxy local (127.0.0.1), qu'il ignore dans ses statistiques.
+// V2Ray : un compte compte autant d'appareils que d'adresses IP différentes
+// en ligne chez Xray (lues dans X-Forwarded-For, posé par les CDN et les
+// relais). Sans ces adresses (connexion directe : tout arrive du proxy local,
+// que Xray ignore), il compte pour 1 si son trafic a bougé depuis 2 minutes.
 const V2RAY_EN_LIGNE = 2 * 60 * 1000;
 const SAUVER_HISTORIQUE = 5 * 60000;
 const MESURE = 5000;
@@ -74,6 +75,7 @@ class Agent {
     this.sessions = new Map(); // nom -> [{ pid, debut, io }]
     this.ioAvant = new Map(); // pid -> octets lus + écrits au tour d'avant
     this.v2rayVu = new Map(); // nom -> dernier trafic V2Ray (ms)
+    this.v2rayIps = new Map(); // nom -> adresses IP en ligne chez Xray
     this.historique = new Historique(); // data par heure et par jour, pour chaque compte
     this.debut = Date.now();
     this.mesures = [];
@@ -284,8 +286,11 @@ class Agent {
         if (o > 0) this.v2rayVu.set(nom, t);
       }
       for (const [nom, t0] of this.v2rayVu) if (t - t0 > V2RAY_EN_LIGNE) this.v2rayVu.delete(nom);
+      const ips = xray.ipsEnLigne();
+      if (ips) this.v2rayIps = ips; // null : Xray ne sait pas répondre, on garde l'ancien calcul
     } else {
       this.v2rayVu.clear();
+      this.v2rayIps.clear();
     }
     let change = false;
     const maintenant = Date.now();
@@ -299,16 +304,19 @@ class Agent {
     if (change) this.base.marquer();
   }
 
-  // Appareils en ligne d'un compte : ses connexions SSH, plus 1 si son V2Ray
-  // a eu du trafic depuis 2 minutes.
+  // Appareils en ligne d'un compte : ses connexions SSH, plus ses adresses IP
+  // V2Ray en ligne, ou 1 si son V2Ray a eu du trafic depuis 2 minutes sans
+  // adresse connue (connexion directe).
   enLigneDe(nom) {
+    const ips = this.v2rayIps.get(nom) || 0;
     const t = this.v2rayVu.get(nom);
-    return (this.sessions.get(nom) || []).length + (t && Date.now() - t <= V2RAY_EN_LIGNE ? 1 : 0);
+    const v2ray = ips || (t && Date.now() - t <= V2RAY_EN_LIGNE ? 1 : 0);
+    return (this.sessions.get(nom) || []).length + v2ray;
   }
 
   enLigneParNom() {
     const m = new Map();
-    for (const nom of new Set([...this.sessions.keys(), ...this.v2rayVu.keys()])) {
+    for (const nom of new Set([...this.sessions.keys(), ...this.v2rayVu.keys(), ...this.v2rayIps.keys()])) {
       const n = this.enLigneDe(nom);
       if (n) m.set(nom, n);
     }
@@ -359,7 +367,10 @@ class Agent {
         }
       }
       const liste = this.sessions.get(c.nom) || [];
-      if (verrou) this.v2rayVu.delete(c.nom); // retiré de Xray à la synchro
+      if (verrou) { // retiré de Xray à la synchro
+        this.v2rayVu.delete(c.nom);
+        this.v2rayIps.delete(c.nom);
+      }
       if (verrou && liste.length) {
         for (const s of liste) systeme.tuer(s.pid);
         this.sessions.delete(c.nom);
@@ -1071,6 +1082,7 @@ class Agent {
     this.ombre.delete(c.nom);
     this.sessions.delete(c.nom);
     this.v2rayVu.delete(c.nom);
+    this.v2rayIps.delete(c.nom);
     this.historique.oublier(c.nom); // un nouveau compte du même nom repart de rien
     this.base.retirerCompte(c.nom);
     if (qui !== 'systeme') this.base.noter(qui, 'compte_supprime', `« ${c.nom} » supprimé`, c.revendeur);

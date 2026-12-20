@@ -57,7 +57,15 @@ function entree(e, chemin, comptes) {
     port: e.port,
     protocol: e.protocole,
     settings,
-    streamSettings: { network: 'ws', security: 'none', wsSettings: { path: chemin } },
+    // Les connexions arrivent toutes du proxy local : l'adresse du client est
+    // dans X-Forwarded-For (CDN, relais). Xray (25.7 et après) ne la lit que
+    // si l'en-tête est nommé ici ; il la donne alors à statsonlineiplist.
+    streamSettings: {
+      network: 'ws',
+      security: 'none',
+      wsSettings: { path: chemin },
+      sockopt: { trustedXForwardedFor: ['X-Forwarded-For'] },
+    },
     sniffing: { enabled: true, destOverride: ['http', 'tls', 'quic'], routeOnly: true },
   };
 }
@@ -78,7 +86,7 @@ function configuration(comptes, reglages, modeApi = 'listen') {
     log: { loglevel: 'warning', access: 'none', dnsLog: false },
     stats: {},
     policy: {
-      levels: { 0: { handshake: 4, connIdle: 300, uplinkOnly: 2, downlinkOnly: 5, statsUserUplink: true, statsUserDownlink: true } },
+      levels: { 0: { handshake: 4, connIdle: 300, uplinkOnly: 2, downlinkOnly: 5, statsUserUplink: true, statsUserDownlink: true, statsUserOnline: true } },
       system: { statsInboundUplink: false, statsInboundDownlink: false },
     },
     dns: { servers: ['localhost'], queryStrategy: 'UseIPv4' },
@@ -217,6 +225,33 @@ function consommation() {
   return r;
 }
 
+// Adresses IP en ligne de chaque compte : Map nom -> nombre d'adresses
+// différentes. Xray garde une adresse tant qu'une de ses connexions est
+// ouverte, et ignore 127.0.0.1 : seules comptent les connexions arrivées avec
+// X-Forwarded-For (CDN, relais). Rend null si Xray ne sait pas répondre
+// (ancienne version) : l'appelant garde alors son ancien calcul.
+function ipsEnLigne() {
+  if (SIMULATION || !fs.existsSync(CHEMINS.xray)) return null;
+  const s = executer(CHEMINS.xray, ['api', 'statsonlineiplist', SERVEUR_API, '-all'], { silencieux: true, delai: 10000 });
+  if (s.code !== 0) return null;
+  const parNom = new Map();
+  try {
+    const j = JSON.parse(s.sortie || '{}');
+    for (const u of j.users || []) {
+      if (!u || typeof u.email !== 'string') continue;
+      const nom = nomDepuisEmail(u.email);
+      if (!parNom.has(nom)) parNom.set(nom, new Set());
+      for (const x of u.ips || []) if (x && x.ip) parNom.get(nom).add(x.ip);
+    }
+  } catch (e) {
+    journal.alerte('adresses en ligne de Xray illisibles :', e.message);
+    return null;
+  }
+  const r = new Map();
+  for (const [nom, ips] of parNom) if (ips.size) r.set(nom, ips.size);
+  return r;
+}
+
 // Liens à donner au client (TLS sur le premier port SSL, et en clair sur le
 // premier port HTTP). Par un CDN : options.cdn (ports 443 et 80, et pas de
 // VLESS sans TLS, que les applications récentes refusent).
@@ -336,5 +371,5 @@ function configMux(c, hote, reglages, options = {}) {
 }
 
 module.exports = {
-  configuration, synchroniser, consommation, liens, configMux, MUX, ENTREES, emailXray, nomDepuisEmail,
+  configuration, synchroniser, consommation, ipsEnLigne, liens, configMux, MUX, ENTREES, emailXray, nomDepuisEmail,
 };
