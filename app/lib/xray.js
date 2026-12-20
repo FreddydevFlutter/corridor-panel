@@ -223,6 +223,10 @@ function consommation() {
 // options.connexion : adresse où l'application se connecte, et options.sni :
 // nom annoncé en TLS (les deux, par défaut : hote, qui reste l'en-tête Host).
 // options.relais : un relais WebSocket (Cloud Run…), TLS sur 443 seulement.
+// Chaque lien porte mux=8 (clé « mux » du JSON en VMess) : l'application
+// CORRIDOR (1.42.0 et après) active alors le Mux de Xray (voir MUX). v2rayNG,
+// NekoBox et husi ignorent ce paramètre ; Hiddify aussi sans « muxtype », et
+// son mode Xray y lit la même concurrence.
 function parametres(hote, reglages, options = {}) {
   const cdn = !!options.cdn;
   const relais = cdn && !!options.relais;
@@ -254,6 +258,7 @@ function liens(c, hote, reglages, options = {}) {
     if (cdn && !v.tls) continue;
     const q = new URLSearchParams({ encryption: 'none', security: v.tls ? 'tls' : 'none', type: 'ws', host: hote, path: chemin('vless') });
     if (v.tls) q.set('sni', sni);
+    q.set('mux', String(MUX.concurrency));
     r.push({ type: 'VLESS', tls: v.tls, port: v.port, cdn, url: `vless://${c.uuid}@${adresse}:${v.port}?${q}#${nom(`VLESS ${v.port}`)}` });
   }
   for (const v of variantes) {
@@ -261,11 +266,14 @@ function liens(c, hote, reglages, options = {}) {
     const vmess = {
       v: '2', ps: `${reglages.marque.nom} ${c.nom} ${etiquette}VMESS ${v.port}`, add: adresse, port: String(v.port), id: c.uuid, aid: '0',
       scy: 'auto', net: 'ws', type: 'none', host: hote, path: chemin('vmess'), tls: v.tls ? 'tls' : '', sni: v.tls ? sni : '',
+      mux: String(MUX.concurrency),
     };
     r.push({ type: 'VMESS', tls: v.tls, port: v.port, cdn, url: `vmess://${Buffer.from(JSON.stringify(vmess)).toString('base64')}` });
   }
   if (portTls) {
-    const q = new URLSearchParams({ security: 'tls', type: 'ws', host: hote, path: chemin('trojan'), sni });
+    const q = new URLSearchParams({
+      security: 'tls', type: 'ws', host: hote, path: chemin('trojan'), sni, mux: String(MUX.concurrency),
+    });
     r.push({ type: 'TROJAN', tls: true, port: portTls, cdn, url: `trojan://${c.uuid}@${adresse}:${portTls}?${q}#${nom(`TROJAN ${portTls}`)}` });
   }
   return r;
