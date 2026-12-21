@@ -143,8 +143,12 @@ function construire(c, reglages, maintenant = Date.now()) {
   }
   if (liens.length) {
     t.push('━━━ V2Ray ━━━');
-    for (const l of liens) t.push(`🔗 ${l.type}${l.cdn ? ' CDN' : ''} ${l.tls ? 'TLS' : 'sans TLS'} ${l.port} :`, l.url);
-    t.push(`⚡ Mux : activez-le dans votre application V2Ray (concurrence ${xray.MUX.concurrency}), les pages s'ouvrent plus vite.`);
+    for (const l of liens) {
+      t.push(`🔗 ${l.type}${l.cdn ? ' CDN' : ''} ${l.tls ? 'TLS' : 'sans TLS'} ${l.port} :`, l.url);
+      // Par un CDN ou un relais, aussi la version sans Mux (NPV Tunnel…).
+      if (l.cdn) t.push(`🔗 ${l.type} CDN ${l.tls ? 'TLS' : 'sans TLS'} ${l.port} sans Mux :`, l.urlSansMux);
+    }
+    t.push(`⚡ Mux : activez-le dans votre application V2Ray (concurrence ${xray.MUX.concurrency}), les pages s'ouvrent plus vite. Si un lien ne s'importe pas (NPV Tunnel…), prenez sa version « sans Mux ».`);
   }
   const suivi = lienSuivi(c, reglages);
   if (suivi) t.push('━━━ Suivi ━━━', '📊 Votre data et votre date de fin :', suivi);

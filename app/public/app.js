@@ -839,7 +839,7 @@
   function montrerFiche(fiche, compte) {
     const sections = fiche.sections.map((s) => `<div class="fiche-section"><h4>${esc(s.titre)}</h4>
       ${s.lignes.map(([a, b]) => `<div class="kv"><span>${esc(a)}</span><code>${esc(b)}</code><button class="btn icone petit fantome" data-copie="${esc(b)}" title="Copier">${I.copie}</button></div>`).join('')}</div>`).join('');
-    const liens = fiche.liens.length ? `<div class="fiche-section"><h4>${t('Liens V2Ray')}</h4>${fiche.liens.map((l) => `<div class="lien-v2ray"><div><b>${esc(l.type)}${l.cdn ? ' · CDN' : ''} · ${l.tls ? 'TLS' : (langue === 'en' ? 'no TLS' : 'sans TLS')} · ${l.port}</b><code>${esc(l.url)}</code></div><button class="btn petit" data-copie="${esc(l.url)}">${I.copie}</button></div>`).join('')}</div>` : '';
+    const liens = fiche.liens.length ? `<div class="fiche-section"><h4>${t('Liens V2Ray')}</h4>${fiche.liens.map((l) => `<div class="lien-v2ray"><div><b>${esc(l.type)}${l.cdn ? ' · CDN' : ''} · ${l.tls ? 'TLS' : (langue === 'en' ? 'no TLS' : 'sans TLS')} · ${l.port}</b><code>${esc(l.url)}</code>${l.urlSansMux ? `<details><summary class="petit muet">${langue === 'en' ? 'Without Mux (NPV Tunnel…)' : 'Sans Mux (NPV Tunnel…)'}</summary><code>${esc(l.urlSansMux)}</code> <button class="btn petit" data-copie="${esc(l.urlSansMux)}">${I.copie}</button></details>` : ''}</div><button class="btn petit" data-copie="${esc(l.url)}">${I.copie}</button></div>`).join('')}</div>` : '';
     // Configuration complète avec le Mux (les liens ne peuvent pas le porter).
     const mux = fiche.configMux ? `<div class="fiche-section"><h4>${langue === 'en' ? 'Full V2Ray config (Mux)' : 'Configuration V2Ray complète (Mux)'}</h4>
       <p class="petit muet">${langue === 'en'

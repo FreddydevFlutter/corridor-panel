@@ -280,38 +280,50 @@ function parametres(hote, reglages, options = {}) {
   };
 }
 
+// Chaque lien existe en deux versions : url (mux=8, chemin avec ?ed=2048 par
+// un relais) et urlSansMux (ni mux ni early data), pour les applications qui
+// refusent ces paramètres (NPV Tunnel…) : même compte, même chemin côté
+// serveur.
 function liens(c, hote, reglages, options = {}) {
+  const p = parametres(hote, reglages, options);
   const {
-    cdn, relais, adresse, sni, portTls, portHttp, etiquette, chemin,
-  } = parametres(hote, reglages, options);
+    cdn, relais, adresse, sni, portTls, portHttp, etiquette,
+  } = p;
   const nom = (suffixe) => encodeURIComponent(`${reglages.marque.nom} ${c.nom} ${etiquette}${suffixe}`);
-  const r = [];
   const variantes = [];
   if (portTls) variantes.push({ port: portTls, tls: true });
   if (portHttp) variantes.push({ port: portHttp, tls: false });
-  for (const v of variantes) {
-    if (cdn && !v.tls) continue;
-    const q = new URLSearchParams({ encryption: 'none', security: v.tls ? 'tls' : 'none', type: 'ws', host: hote, path: chemin('vless') });
-    if (v.tls) q.set('sni', sni);
-    q.set('mux', String(MUX.concurrency));
-    r.push({ type: 'VLESS', tls: v.tls, port: v.port, cdn, url: `vless://${c.uuid}@${adresse}:${v.port}?${q}#${nom(`VLESS ${v.port}`)}` });
-  }
-  for (const v of variantes) {
-    if (relais && !v.tls) continue;
-    const vmess = {
-      v: '2', ps: `${reglages.marque.nom} ${c.nom} ${etiquette}VMESS ${v.port}`, add: adresse, port: String(v.port), id: c.uuid, aid: '0',
-      scy: 'auto', net: 'ws', type: 'none', host: hote, path: chemin('vmess'), tls: v.tls ? 'tls' : '', sni: v.tls ? sni : '',
-      mux: String(MUX.concurrency),
-    };
-    r.push({ type: 'VMESS', tls: v.tls, port: v.port, cdn, url: `vmess://${Buffer.from(JSON.stringify(vmess)).toString('base64')}` });
-  }
-  if (portTls) {
-    const q = new URLSearchParams({
-      security: 'tls', type: 'ws', host: hote, path: chemin('trojan'), sni, mux: String(MUX.concurrency),
-    });
-    r.push({ type: 'TROJAN', tls: true, port: portTls, cdn, url: `trojan://${c.uuid}@${adresse}:${portTls}?${q}#${nom(`TROJAN ${portTls}`)}` });
-  }
-  return r;
+  const faire = (avecMux) => {
+    const chemin = avecMux ? p.chemin : (tag) => reglages.v2ray[tag];
+    const suffixeMux = avecMux ? '' : ' SANS MUX';
+    const r = [];
+    for (const v of variantes) {
+      if (cdn && !v.tls) continue;
+      const q = new URLSearchParams({ encryption: 'none', security: v.tls ? 'tls' : 'none', type: 'ws', host: hote, path: chemin('vless') });
+      if (v.tls) q.set('sni', sni);
+      if (avecMux) q.set('mux', String(MUX.concurrency));
+      r.push({ type: 'VLESS', tls: v.tls, port: v.port, cdn, url: `vless://${c.uuid}@${adresse}:${v.port}?${q}#${nom(`VLESS ${v.port}${suffixeMux}`)}` });
+    }
+    for (const v of variantes) {
+      if (relais && !v.tls) continue;
+      const vmess = {
+        v: '2', ps: `${reglages.marque.nom} ${c.nom} ${etiquette}VMESS ${v.port}${suffixeMux}`, add: adresse, port: String(v.port), id: c.uuid, aid: '0',
+        scy: 'auto', net: 'ws', type: 'none', host: hote, path: chemin('vmess'), tls: v.tls ? 'tls' : '', sni: v.tls ? sni : '',
+      };
+      if (avecMux) vmess.mux = String(MUX.concurrency);
+      r.push({ type: 'VMESS', tls: v.tls, port: v.port, cdn, url: `vmess://${Buffer.from(JSON.stringify(vmess)).toString('base64')}` });
+    }
+    if (portTls) {
+      const q = new URLSearchParams({
+        security: 'tls', type: 'ws', host: hote, path: chemin('trojan'), sni,
+      });
+      if (avecMux) q.set('mux', String(MUX.concurrency));
+      r.push({ type: 'TROJAN', tls: true, port: portTls, cdn, url: `trojan://${c.uuid}@${adresse}:${portTls}?${q}#${nom(`TROJAN ${portTls}${suffixeMux}`)}` });
+    }
+    return r;
+  };
+  const sansMux = faire(false);
+  return faire(true).map((l, i) => ({ ...l, urlSansMux: sansMux[i].url }));
 }
 
 // Mux de Xray : plusieurs connexions de l'application passent dans un même
